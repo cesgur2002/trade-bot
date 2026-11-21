@@ -311,6 +311,7 @@ export default {
           color: /^#[0-9a-fA-F]{6}$/.test(body.color || "") ? body.color : BG_DEFAULT.color,
           opacity: Math.min(1, Math.max(0, Number(body.opacity ?? BG_DEFAULT.opacity))),
         };
+        await env.DB.prepare("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)").run();
         await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('bg', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
           .bind(JSON.stringify(cfg)).run();
         return j({ ok: true, ...cfg });
