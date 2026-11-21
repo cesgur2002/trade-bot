@@ -1,0 +1,19 @@
+name = "freqtrade-panel"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+[vars]
+UPSTREAM = "https://dialogue-entities-sharing-offer.trycloudflare.com"
+# USERS_JSON ornegi: {"admin":{"pass_sha256":"<sha256 hex>","role":"admin"}}
+USERS_JSON = "{}"
+# SESSION_SECRET wrangler secret ile ayarlanir: npx wrangler secret put SESSION_SECRET
+
+[[d1_databases]]
+binding = "DB"
+database_name = "freqtrade-users"
+database_id = "778b7660-e09d-42a8-b00e-dc16d0aa7a4f"

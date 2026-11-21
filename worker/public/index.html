@@ -1,0 +1,1873 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Freqtrade · Trading Console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0a0c11;
+    --surface:#0f131b;
+    --surface-2:#151a24;
+    --surface-3:#1b2130;
+    --border:#1e2533;
+    --border-hi:#2a3446;
+    --text:#e4e9f2;
+    --text-2:#97a1b5;
+    --text-3:#5e6878;
+    --green:#00d68f;
+    --green-bg:rgba(0,214,143,.10);
+    --green-bd:rgba(0,214,143,.30);
+    --red:#ff4d5e;
+    --red-bg:rgba(255,77,94,.10);
+    --red-bd:rgba(255,77,94,.30);
+    --amber:#ffb340;
+    --amber-bg:rgba(255,179,64,.10);
+    --amber-bd:rgba(255,179,64,.30);
+    --blue:#4f8eff;
+    --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+    --sans:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  }
+
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    font-family:var(--sans);
+    background:var(--bg);
+    color:var(--text);
+    font-size:13px;
+    line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+    -moz-osx-font-smoothing:grayscale;
+  }
+  button{font-family:inherit;font-size:inherit;cursor:pointer;border:none;background:none;color:inherit}
+  input,select{font-family:inherit;font-size:inherit}
+  a{color:inherit;text-decoration:none}
+  ::-webkit-scrollbar{width:8px;height:8px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--border-hi);border-radius:4px}
+  ::-webkit-scrollbar-thumb:hover{background:var(--text-3)}
+
+  .app{display:flex;height:100vh;overflow:hidden}
+
+  /* ---------- SIDEBAR ---------- */
+  .sidebar{
+    width:232px;flex-shrink:0;
+    background:var(--surface);
+    border-right:1px solid var(--border);
+    display:flex;flex-direction:column;
+  }
+  .brand{
+    display:flex;align-items:center;gap:10px;
+    padding:18px 18px 16px;
+    border-bottom:1px solid var(--border);
+  }
+  .brand-mark{
+    width:28px;height:28px;border-radius:7px;
+    background:linear-gradient(135deg,var(--green),#00a873);
+    display:grid;place-items:center;flex-shrink:0;
+  }
+  .brand-mark svg{width:16px;height:16px;color:#0a0c11}
+  .brand-text{display:flex;flex-direction:column;line-height:1.2}
+  .brand-text strong{font-size:13px;font-weight:600;letter-spacing:.2px}
+  .brand-text span{font-size:10px;color:var(--text-3);font-family:var(--mono)}
+
+  .nav{padding:14px 10px;flex:1;overflow-y:auto}
+  .nav-group{margin-bottom:18px}
+  .nav-group-label{
+    font-size:10px;font-weight:600;color:var(--text-3);
+    letter-spacing:.8px;text-transform:uppercase;
+    padding:0 10px 8px;
+  }
+  .nav-item{
+    display:flex;align-items:center;gap:10px;
+    padding:7px 10px;border-radius:6px;
+    color:var(--text-2);font-size:12.5px;font-weight:500;
+    cursor:pointer;transition:background .12s,color .12s;
+    position:relative;
+  }
+  .nav-item:hover{background:var(--surface-2);color:var(--text)}
+  .nav-item.active{background:var(--surface-3);color:var(--text)}
+  .nav-item.active::before{
+    content:"";position:absolute;left:-10px;top:8px;bottom:8px;
+    width:2px;background:var(--green);border-radius:0 2px 2px 0;
+  }
+  .nav-item svg{width:15px;height:15px;flex-shrink:0;opacity:.85}
+  .nav-item.active svg{color:var(--green);opacity:1}
+  .nav-item .badge{
+    margin-left:auto;font-family:var(--mono);font-size:10px;
+    padding:1px 5px;border-radius:3px;
+    background:var(--surface-2);color:var(--text-3);
+  }
+  .nav-item.active .badge{background:var(--green-bg);color:var(--green)}
+
+  .sidebar-foot{
+    padding:12px 16px;border-top:1px solid var(--border);
+    font-size:10.5px;color:var(--text-3);font-family:var(--mono);
+    display:flex;flex-direction:column;gap:3px;
+  }
+  .env-tag{
+    display:inline-flex;align-items:center;gap:5px;
+    font-family:var(--sans);font-size:10px;font-weight:600;
+    color:var(--amber);letter-spacing:.5px;
+  }
+  .env-tag::before{
+    content:"";width:5px;height:5px;border-radius:50%;
+    background:var(--amber);
+  }
+
+  /* ---------- MAIN ---------- */
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+
+  .topbar{
+    display:flex;align-items:center;gap:16px;
+    padding:14px 24px;
+    border-bottom:1px solid var(--border);
+    background:var(--surface);
+    flex-shrink:0;
+  }
+  .page-title{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .page-title h1{font-size:15px;font-weight:600;letter-spacing:-.1px}
+  .page-title .crumb{
+    font-size:11px;color:var(--text-3);font-family:var(--mono);
+    display:flex;gap:6px;align-items:center;
+  }
+  .page-title .crumb .dot{width:3px;height:3px;border-radius:50%;background:var(--text-3)}
+
+  .topbar-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+
+  .status-pill{
+    display:flex;align-items:center;gap:7px;
+    padding:6px 11px;border-radius:6px;
+    background:var(--surface-2);border:1px solid var(--border);
+    font-size:11.5px;font-weight:500;font-family:var(--mono);
+  }
+  .status-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;position:relative}
+  .status-pill.running .status-dot{background:var(--green);box-shadow:0 0 0 0 rgba(0,214,143,.6);animation:pulse 2s infinite}
+  .status-pill.stopped .status-dot{background:var(--red)}
+  @keyframes pulse{
+    0%{box-shadow:0 0 0 0 rgba(0,214,143,.55)}
+    70%{box-shadow:0 0 0 6px rgba(0,214,143,0)}
+    100%{box-shadow:0 0 0 0 rgba(0,214,143,0)}
+  }
+  .status-pill .lbl{color:var(--text-2)}
+
+  .clock{
+    font-family:var(--mono);font-size:12px;color:var(--text-2);
+    padding:0 4px;letter-spacing:.3px;min-width:64px;text-align:right;
+  }
+
+  .btn{
+    display:inline-flex;align-items:center;gap:6px;
+    padding:7px 13px;border-radius:6px;
+    font-size:12px;font-weight:500;
+    border:1px solid var(--border-hi);
+    background:var(--surface-2);color:var(--text);
+    transition:background .12s,border-color .12s,color .12s;
+    white-space:nowrap;
+  }
+  .btn:hover{background:var(--surface-3);border-color:var(--text-3)}
+  .btn svg{width:13px;height:13px}
+  .btn.primary{background:var(--green);color:#04140d;border-color:var(--green);font-weight:600}
+  .btn.primary:hover{background:#00c483;border-color:#00c483}
+  .btn.danger{color:var(--red);border-color:var(--red-bd);background:var(--red-bg)}
+  .btn.danger:hover{background:rgba(255,77,94,.18);border-color:var(--red)}
+  .btn.ghost{background:transparent}
+  .btn.ghost:hover{background:var(--surface-2)}
+
+  /* ---------- CONTENT ---------- */
+  .content{flex:1;overflow-y:auto;padding:20px 24px 32px}
+  .view{display:none;animation:fadeIn .18s ease-out}
+  .view.active{display:block}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
+
+  /* Stat cards */
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+  .stat{
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:8px;padding:14px 16px;
+    position:relative;overflow:hidden;
+  }
+  .stat-label{
+    font-size:11px;color:var(--text-3);font-weight:500;
+    letter-spacing:.3px;text-transform:uppercase;
+    display:flex;align-items:center;gap:6px;
+  }
+  .stat-label svg{width:12px;height:12px;opacity:.7}
+  .stat-value{
+    font-family:var(--mono);font-size:22px;font-weight:600;
+    margin-top:8px;letter-spacing:-.5px;color:var(--text);
+  }
+  .stat-value.pos{color:var(--green)}
+  .stat-value.neg{color:var(--red)}
+  .stat-sub{
+    font-size:11px;color:var(--text-2);margin-top:4px;
+    display:flex;align-items:center;gap:5px;
+  }
+  .stat-sub .chg{
+    font-family:var(--mono);font-weight:500;
+    padding:1px 5px;border-radius:3px;font-size:10px;
+  }
+  .stat-sub .chg.up{background:var(--green-bg);color:var(--green)}
+  .stat-sub .chg.down{background:var(--red-bg);color:var(--red)}
+
+  /* Grid layout */
+  .grid-main{
+    display:grid;grid-template-columns:1fr 320px;
+    gap:12px;margin-bottom:16px;
+  }
+  .panel{
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:8px;overflow:hidden;
+  }
+  .panel-head{
+    display:flex;align-items:center;gap:10px;
+    padding:12px 16px;border-bottom:1px solid var(--border);
+  }
+  .panel-head h2{
+    font-size:12.5px;font-weight:600;color:var(--text);
+    letter-spacing:-.05px;
+  }
+  .panel-head .meta{
+    font-size:11px;color:var(--text-3);font-family:var(--mono);
+  }
+  .panel-head .actions{margin-left:auto;display:flex;gap:4px}
+  .tabs{display:flex;gap:2px;background:var(--surface-2);padding:2px;border-radius:5px}
+  .tab{
+    padding:4px 9px;font-size:11px;font-weight:500;
+    color:var(--text-2);border-radius:3px;
+    transition:background .12s,color .12s;
+  }
+  .tab:hover{color:var(--text)}
+  .tab.active{background:var(--surface-3);color:var(--text)}
+
+  .chart-wrap{padding:8px 8px 4px;position:relative}
+  #equityChart{display:block;width:100%;height:240px}
+  .chart-tooltip{
+    position:absolute;pointer-events:none;
+    background:var(--surface-3);border:1px solid var(--border-hi);
+    padding:5px 9px;border-radius:5px;
+    font-family:var(--mono);font-size:11px;color:var(--text);
+    transform:translate(-50%,-100%);opacity:0;transition:opacity .1s;
+    white-space:nowrap;box-shadow:0 6px 24px rgba(0,0,0,.4);
+  }
+  .chart-tooltip.show{opacity:1}
+  .chart-tooltip .lbl{color:var(--text-3);font-size:9.5px;text-transform:uppercase;letter-spacing:.5px}
+  .chart-tooltip .val{font-weight:600;margin-top:1px}
+
+  /* Bot status panel */
+  .kv{padding:6px 16px 14px}
+  .kv-row{
+    display:flex;justify-content:space-between;align-items:center;
+    padding:9px 0;border-bottom:1px solid var(--border);
+    font-size:12px;
+  }
+  .kv-row:last-child{border-bottom:none}
+  .kv-row .k{color:var(--text-3)}
+  .kv-row .v{font-family:var(--mono);font-weight:500;color:var(--text)}
+  .kv-row .v.green{color:var(--green)}
+  .kv-row .v.amber{color:var(--amber)}
+  .kv-row .v.dim{color:var(--text-2)}
+
+  /* Activity log */
+  .log{padding:8px 16px 12px;font-size:11.5px}
+  .log-item{
+    display:flex;gap:10px;padding:8px 0;
+    border-bottom:1px dashed var(--border);
+    align-items:flex-start;
+  }
+  .log-item:last-child{border-bottom:none}
+  .log-item .t{
+    font-family:var(--mono);color:var(--text-3);font-size:10.5px;
+    flex-shrink:0;min-width:36px;padding-top:1px;
+  }
+  .log-item .msg{color:var(--text-2);line-height:1.4}
+  .log-item .msg b{color:var(--text);font-weight:500}
+  .log-item .msg .g{color:var(--green)}
+  .log-item .msg .r{color:var(--red)}
+  .log-item .msg .a{color:var(--amber)}
+
+  /* Table */
+  .table-wrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  thead th{
+    text-align:left;font-weight:500;font-size:10.5px;
+    color:var(--text-3);letter-spacing:.4px;text-transform:uppercase;
+    padding:10px 16px;border-bottom:1px solid var(--border);
+    background:var(--surface);
+    position:sticky;top:0;
+  }
+  thead th.num{text-align:right}
+  tbody td{
+    padding:11px 16px;border-bottom:1px solid var(--border);
+    color:var(--text-2);
+  }
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr{transition:background .1s}
+  tbody tr:hover{background:var(--surface-2)}
+
+  .pair-cell{display:flex;align-items:center;gap:9px}
+  .pair-icon{
+    width:24px;height:24px;border-radius:50%;
+    display:grid;place-items:center;flex-shrink:0;
+    font-size:10px;font-weight:700;font-family:var(--mono);
+    color:#0a0c11;
+  }
+  .pair-icon.btc{background:#f7931a}
+  .pair-icon.eth{background:#627eea;color:#fff}
+  .pair-icon.sol{background:linear-gradient(135deg,#9945ff,#14f195)}
+  .pair-icon.avax{background:#e84142;color:#fff}
+  .pair-icon.link{background:#2a5ada;color:#fff}
+  .pair-icon.doge{background:#c2a633}
+  .pair-info{display:flex;flex-direction:column;line-height:1.3}
+  .pair-info .sym{font-weight:600;color:var(--text);font-family:var(--mono);font-size:12px}
+  .pair-info .strat{font-size:10.5px;color:var(--text-3)}
+
+  .num-cell{font-family:var(--mono);font-size:12px;color:var(--text);text-align:right;white-space:nowrap}
+  .num-cell.dim{color:var(--text-2)}
+  .pnl-cell{text-align:right;white-space:nowrap}
+  .pnl-cell .val{font-family:var(--mono);font-weight:600;font-size:12px}
+  .pnl-cell .pct{font-family:var(--mono);font-size:10.5px;margin-left:5px}
+  .pnl-cell.pos .val,.pnl-cell.pos .pct{color:var(--green)}
+  .pnl-cell.neg .val,.pnl-cell.neg .pct{color:var(--red)}
+
+  .row-actions{display:flex;gap:4px;justify-content:flex-end}
+  .icon-btn{
+    width:26px;height:26px;border-radius:5px;
+    display:grid;place-items:center;
+    color:var(--text-3);background:var(--surface-2);
+    border:1px solid var(--border);
+    transition:all .12s;
+  }
+  .icon-btn:hover{color:var(--text);background:var(--surface-3);border-color:var(--border-hi)}
+  .icon-btn.danger:hover{color:var(--red);background:var(--red-bg);border-color:var(--red-bd)}
+  .icon-btn svg{width:12px;height:12px}
+
+  .badge-side{
+    display:inline-flex;align-items:center;gap:3px;
+    font-size:9.5px;font-weight:600;letter-spacing:.3px;
+    padding:2px 5px;border-radius:3px;font-family:var(--mono);
+  }
+  .badge-side.long{background:var(--green-bg);color:var(--green)}
+  .badge-side.short{background:var(--red-bg);color:var(--red)}
+
+  .empty{
+    padding:40px 20px;text-align:center;color:var(--text-3);
+    font-size:12px;
+  }
+  .empty svg{width:32px;height:32px;margin-bottom:8px;opacity:.4}
+  .empty p{margin-top:4px;font-size:11.5px}
+
+  /* Trades view */
+  .filterbar{
+    display:flex;gap:10px;align-items:center;margin-bottom:14px;
+  }
+  .search{
+    flex:1;max-width:280px;
+    display:flex;align-items:center;gap:8px;
+    padding:7px 11px;border-radius:6px;
+    background:var(--surface);border:1px solid var(--border);
+  }
+  .search svg{width:13px;height:13px;color:var(--text-3)}
+  .search input{
+    flex:1;background:transparent;border:none;outline:none;
+    color:var(--text);font-size:12px;
+  }
+  .search input::placeholder{color:var(--text-3)}
+
+  /* Placeholder module view */
+  .module-page{
+    display:flex;flex-direction:column;align-items:center;
+    justify-content:center;padding:60px 20px;text-align:center;
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:8px;min-height:400px;
+  }
+  .module-page .ico{
+    width:44px;height:44px;border-radius:10px;
+    background:var(--surface-2);border:1px solid var(--border-hi);
+    display:grid;place-items:center;margin-bottom:14px;
+    color:var(--text-2);
+  }
+  /* Settings form */
+  .set-field{display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--text-3);font-weight:500}
+  .set-field input,.set-field select,.set-field textarea{
+    background:var(--surface-2);border:1px solid var(--border);
+    border-radius:6px;color:var(--text);font-size:12px;
+    padding:7px 10px;outline:none;font-family:var(--sans);
+    transition:border-color .12s;
+  }
+  .set-field input:focus,.set-field select:focus,.set-field textarea:focus{border-color:var(--border-hi)}
+  .set-field input[type=number]{font-family:var(--mono)}
+  .set-field textarea{line-height:1.5}
+
+  /* Strategy editor */
+  #strategyList{display:flex;flex-direction:column;gap:2px}
+  .strat-item{
+    padding:7px 10px;border-radius:5px;cursor:pointer;
+    color:var(--text-2);font-size:12px;font-family:var(--mono);
+    transition:background .12s;color .12s;display:flex;justify-content:space-between;
+  }
+  .strat-item:hover{background:var(--surface-2);color:var(--text)}
+  .strat-item.active{background:var(--surface-3);color:var(--text);font-weight:500}
+  .strat-item .badge{
+    font-size:9px;padding:1px 4px;border-radius:3px;background:var(--green-bg);color:var(--green)
+  }
+
+  .bt-grid .bt-k{font-size:10px;color:var(--text-3);display:block;margin-bottom:2px}
+  .bt-grid .bt-v{font-family:var(--mono);font-size:12px;color:var(--text);font-weight:500}
+
+  /* Log terminal */
+  .log-entry{margin:2px 0;font-family:'JetBrains Mono','Fira Code',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:1.4}
+  .log-ts{color:#5e6878;margin-right:8px}
+  .log-lvl-INFO{color:#00d68f;font-weight:600}
+  .log-lvl-WARNING{color:#ffb340;font-weight:600}
+  .log-lvl-ERROR{color:#ff4d5e;font-weight:600}
+  .log-lvl-DEBUG{color:#6887ff;font-weight:600}
+  .log-msg{color:#e4e9f2}
+  .log-msg .pair{color:#f7931a;font-weight:600}
+  .log-msg .strat{color:#627eea;font-weight:600}
+  .log-msg .num{color:#4f8eff;font-family:var(--mono)}
+
+  .module-page .ico svg{width:20px;height:20px}
+  .module-page h3{font-size:14px;font-weight:600;margin-bottom:6px}
+  .module-page p{font-size:12px;color:var(--text-3);max-width:340px;line-height:1.6}
+
+  @media (max-width:1100px){
+    .stats{grid-template-columns:repeat(2,1fr)}
+    .grid-main{grid-template-columns:1fr}
+  }
+  @media (max-width:720px){
+    .sidebar{display:none}
+    .stats{grid-template-columns:1fr 1fr}
+    .clock{display:none}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <strong>Freqtrade</strong>
+        <span>v2026.11-dev · local</span>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <div class="nav-group">
+        <div class="nav-group-label">Operate</div>
+        <div class="nav-item active" data-view="dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+          Dashboard
+        </div>
+        <div class="nav-item" data-view="trades">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 4 5-5"/></svg>
+          Trades
+          <span class="badge" id="tradeCount">3</span>
+        </div>
+        <div class="nav-item" data-view="logs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
+          Logs
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-label">Analyze</div>
+        <div class="nav-item" data-view="backtest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          Backtest
+        </div>
+        <div class="nav-item" data-view="hyperopt">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6l2.1 2.1M5.6 18.4l2.1-2.1m8.6-8.6l2.1-2.1"/><circle cx="12" cy="12" r="3"/></svg>
+          Hyperopt
+        </div>
+        <div class="nav-item" data-view="freqai">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/><path d="M9 1v3m6-3v3M9 20v3m6-3v3M1 9h3m-3 6h3M20 9h3m-3 6h3"/></svg>
+          FreqAI
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-label">Configure</div>
+        <div class="nav-item" data-view="strategies">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/></svg>
+          Strategies
+        </div>
+        <div class="nav-item" data-view="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          Settings
+        </div>
+      </div>
+    </nav>
+
+    <div class="sidebar-foot">
+      <span class="env-tag">PAPER MODE</span>
+      <span>user_data · binance</span>
+      <span>python 3.12 · sqlite</span>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="main">
+    <header class="topbar">
+      <div class="page-title">
+        <h1 id="viewTitle">Dashboard</h1>
+        <div class="crumb">
+          <span>bots</span>
+          <span class="dot"></span>
+          <span id="viewCrumb">overview</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="status-pill running" id="statusPill">
+          <span class="status-dot"></span>
+          <span class="lbl">RUNNING</span>
+        </div>
+        <div class="clock" id="clock">--:--:--</div>
+        <button class="btn primary" id="toggleBtn">
+          <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
+          <span>Stop Bot</span>
+        </button>
+        <button class="btn ghost" id="stopEntryBtn">Stop Entry</button>
+        <button class="btn danger" id="forceExitAllBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          Force Exit
+        </button>
+      </div>
+    </header>
+
+    <div class="content">
+
+      <!-- DASHBOARD VIEW -->
+      <section class="view active" id="view-dashboard">
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-label">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 1 0 0 7h5a3.5 3.5 0 1 1 0 7H6"/></svg>
+              Portfolio Value
+            </div>
+            <div class="stat-value" id="portfolioValue">$1,000.00</div>
+            <div class="stat-sub"><span class="chg up">+0.00%</span> dry-run wallet</div>
+          </div>
+
+          <div class="stat">
+            <div class="stat-label">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+              Total Profit
+            </div>
+            <div class="stat-value" id="totalProfit">$0.00</div>
+            <div class="stat-sub">from <b style="color:var(--text);font-weight:600">0</b> closed trades</div>
+          </div>
+
+          <div class="stat">
+            <div class="stat-label">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+              Win Rate
+            </div>
+            <div class="stat-value">—</div>
+            <div class="stat-sub">no closed trades yet</div>
+          </div>
+
+          <div class="stat">
+            <div class="stat-label">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9"/><path d="M21 3v6h-6"/></svg>
+              Open PnL
+            </div>
+            <div class="stat-value" id="openPnl">$0.00</div>
+            <div class="stat-sub"><b style="color:var(--text);font-weight:600">0</b> open positions</div>
+          </div>
+        </div>
+
+        <div class="grid-main">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Equity Curve</h2>
+              <span class="meta">dry-run wallet</span>
+              <div class="actions">
+                <div class="tabs">
+                  <button class="tab active">All</button>
+                  <button class="tab">7D</button>
+                  <button class="tab">24H</button>
+                </div>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <canvas id="equityChart"></canvas>
+              <div class="chart-tooltip" id="chartTooltip">
+                <div class="lbl">Value</div>
+                <div class="val" id="ttVal">--</div>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Bot Status</h2>
+                <span class="meta" id="uptimeMeta">starting…</span>
+              </div>
+              <div class="kv">
+                <div class="kv-row"><span class="k">Strategy</span><span class="v">SampleStrategy</span></div>
+                <div class="kv-row"><span class="k">Exchange</span><span class="v green">Binance</span></div>
+                <div class="kv-row"><span class="k">Timeframe</span><span class="v dim">5m</span></div>
+                <div class="kv-row"><span class="k">Pairs</span><span class="v dim">4 whitelisted</span></div>
+                <div class="kv-row"><span class="k">Dry Run</span><span class="v amber">ENABLED</span></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Activity</h2>
+                <span class="meta">live</span>
+              </div>
+              <div class="log" id="activityLog">
+                <div class="log-item">
+                  <span class="t">--:--</span>
+                  <span class="msg">Bot started · waiting for signals</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Open Positions</h2>
+            <span class="meta" id="openCount">0 active</span>
+            <div class="actions">
+              <button class="btn ghost" style="padding:4px 9px;font-size:11px" onclick="switchView('trades')">View all →</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Pair</th>
+                  <th>Side</th>
+                  <th class="num">Entry</th>
+                  <th class="num">Current</th>
+                  <th class="num">Amount</th>
+                  <th class="num">PnL</th>
+                  <th class="num">Duration</th>
+                  <th class="num">Action</th>
+                </tr>
+              </thead>
+              <tbody id="openTradesBody">
+                <tr><td colspan="8" class="empty">Açık pozisyon yok</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TRADES VIEW -->
+      <section class="view" id="view-trades">
+        <div class="filterbar">
+          <div class="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input type="text" id="tradeSearch" placeholder="Search pair...">
+          </div>
+          <div class="tabs">
+            <button class="tab active" data-filter="all">All</button>
+            <button class="tab" data-filter="open">Open</button>
+            <button class="tab" data-filter="profit">Profitable</button>
+            <button class="tab" data-filter="loss">Losing</button>
+          </div>
+          <button class="btn ghost" style="margin-left:auto" id="refreshBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            Refresh
+          </button>
+        </div>
+        <div class="panel">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Pair</th>
+                  <th>Side</th>
+                  <th class="num">Entry</th>
+                  <th class="num">Current</th>
+                  <th class="num">Amount</th>
+                  <th class="num">PnL</th>
+                  <th class="num">Duration</th>
+                  <th class="num">Action</th>
+                </tr>
+              </thead>
+              <tbody id="allTradesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-logs">
+        <div style="display:flex;flex-direction:column;height:calc(100vh - 140px)">
+          <div class="panel" style="flex:1;display:flex;flex-direction:column">
+            <div class="panel-head">
+              <h2>Live Logs</h2>
+              <span class="meta" id="logStatus">polling...</span>
+              <div class="actions" style="display:flex;gap:4px">
+                <div class="tabs">
+                  <button class="tab active" data-log-level="all">All</button>
+                  <button class="tab" data-log-level="INFO">INFO</button>
+                  <button class="tab" data-log-level="WARNING">WARN</button>
+                  <button class="tab" data-log-level="ERROR">ERROR</button>
+                </div>
+                <button class="btn ghost" style="padding:4px 9px;font-size:11px" id="clearLogsBtn">Clear</button>
+                <button class="btn ghost" style="padding:4px 9px;font-size:11px" id="toggleScrollBtn">Auto-scroll</button>
+              </div>
+            </div>
+            <div class="log-filter" style="padding:8px 16px;border-bottom:1px solid var(--border)">
+              <input type="text" id="logSearch" placeholder="Search logs..." style="width:100%;background:var(--surface-2);border:1px solid var(--border);border-radius:5px;padding:6px 10px;color:var(--text);font-size:12px;font-family:var(--sans);outline:none">
+            </div>
+            <div id="logTerminal" style="flex:1;overflow-y:auto;padding:10px 14px;background:#05070a;font-family:'JetBrains Mono','Fira Code',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:1.4;white-space:pre-wrap;word-break:break-all">
+              <div class="log-entry" style="color:#5e6878">Waiting for logs...</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PLACEHOLDER VIEWS -->
+      <section class="view" id="view-backtest">
+        <div class="module-page">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+          <h3>Backtesting</h3>
+          <p>Stratejini geçmiş veriyle simüle et. Timerange, timeframe ve pair listesini seçerek tam bir backtest raporu üret.</p>
+        </div>
+      </section>
+
+      <section class="view" id="view-hyperopt">
+        <div class="module-page">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6l2.1 2.1M5.6 18.4l2.1-2.1m8.6-8.6l2.1-2.1"/></svg></div>
+          <h3>Hyperopt</h3>
+          <p>Strateji parametrelerini makine öğrenmesiyle optimize et. Loss fonksiyonu ve arama uzayını seçerek çalıştır.</p>
+        </div>
+      </section>
+
+      <section class="view" id="view-freqai">
+        <div class="module-page">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/></svg></div>
+          <h3>FreqAI</h3>
+          <p>Adaptif tahmin modellemesi. Bot piyasa verisine göre kendini yeniden eğitir, model versiyonları ve doğruluk metrikleri burada görünür.</p>
+        </div>
+      </section>
+
+      <section class="view" id="view-strategies">
+        <div style="display:grid;grid-template-columns:220px 1fr;gap:12px;height:calc(100vh - 140px)">
+          <div class="panel" style="display:flex;flex-direction:column">
+            <div class="panel-head">
+              <h2>Strategies</h2>
+              <div class="actions" style="display:flex;gap:4px">
+                <button class="btn ghost" style="padding:4px 9px;font-size:11px" id="loadTemplatesBtn">Templates</button>
+                <button class="btn ghost" style="padding:4px 9px;font-size:11px" id="newStrategyBtn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+                  New
+                </button>
+              </div>
+            </div>
+            <div id="strategyList" style="flex:1;overflow-y:auto;padding:4px 8px"></div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div class="panel" style="flex:1;display:flex;flex-direction:column">
+              <div class="panel-head">
+                <h2 id="editorTitle">Select a strategy</h2>
+                <div class="actions" style="display:flex;gap:4px">
+                  <button class="btn ghost" style="padding:4px 9px;font-size:11px" id="aiOptimizeBtn">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 16a6 6 0 1 1 6-6 6 6 0 0 1-6 6zM21 21l-4.35-4.35"/></svg>
+                    AI Optimize
+                  </button>
+                  <button class="btn primary" style="padding:4px 9px;font-size:11px" id="saveStrategyBtn">Save</button>
+                </div>
+              </div>
+              <div style="flex:1;position:relative">
+                <textarea id="strategyEditor" style="width:100%;height:100%;resize:none;border:none;background:var(--surface-2);color:var(--text);font-family:var(--mono);font-size:11px;line-height:1.5;padding:12px;outline:none" spellcheck="false" placeholder="Select a strategy to edit..."></textarea>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Backtest</h2>
+                <span class="meta" id="btStatus">idle</span>
+                <div class="actions">
+                  <button class="btn primary" style="padding:4px 9px;font-size:11px" id="runBacktestBtn">Run</button>
+                </div>
+              </div>
+              <div style="padding:10px 16px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px">
+                <label class="set-field"><span>Timerange</span><input id="btTimerange" type="text" placeholder="20240101-"></label>
+                <label class="set-field"><span>Timeframe</span>
+                  <select id="btTimeframe">
+                    <option>1m</option><option>3m</option><option>5m</option><option>15m</option>
+                    <option>30m</option><option>1h</option><option>2h</option><option>4h</option><option>1d</option>
+                  </select>
+                </label>
+                <label class="set-field"><span>Stake</span><input id="btStake" type="text" placeholder="unlimited"></label>
+                <label class="set-field"><span>Max trades</span><input id="btMaxTrades" type="number" min="1"></label>
+              </div>
+              <div id="btResults" style="padding:10px 16px;font-size:11px;color:var(--text-2);display:none">
+                <div class="bt-grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px">
+                  <div><span class="bt-k">Profit</span><span class="bt-v" id="btProfit">—</span></div>
+                  <div><span class="bt-k">Trades</span><span class="bt-v" id="btTrades">—</span></div>
+                  <div><span class="bt-k">Win rate</span><span class="bt-v" id="btWinRate">—</span></div>
+                  <div><span class="bt-k">Max drawdown</span><span class="bt-v" id="btDrawdown">—</span></div>
+                  <div><span class="bt-k">Sharpe</span><span class="bt-v" id="btSharpe">—</span></div>
+                  <div><span class="bt-k">Profit factor</span><span class="bt-v" id="btProfitFactor">—</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" id="view-settings">
+        <div class="filterbar" style="justify-content:flex-end">
+          <span id="settingsStatus" style="font-size:11px;color:var(--text-3);font-family:var(--mono)"></span>
+          <button class="btn primary" id="saveSettingsBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+            Save &amp; Apply
+          </button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px" id="settingsGrid">
+
+          <div class="panel">
+            <div class="panel-head"><h2>Bot</h2><span class="meta">core params</span></div>
+            <div class="kv" style="display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;padding:14px 16px">
+              <label class="set-field"><span>Bot name</span><input id="cfg_bot_name" type="text"></label>
+              <label class="set-field"><span>Strategy</span>
+                <select id="cfg_strategy">
+                  <option value="">Loading...</option>
+                </select>
+              </label>
+              <label class="set-field"><span>Timeframe</span>
+                <select id="cfg_timeframe">
+                  <option>1m</option><option>3m</option><option>5m</option><option>15m</option>
+                  <option>30m</option><option>1h</option><option>2h</option><option>4h</option><option>1d</option>
+                </select>
+              </label>
+              <label class="set-field"><span>Max open trades</span><input id="cfg_max_open_trades" type="number" min="1" max="100"></label>
+              <label class="set-field"><span>Initial state</span>
+                <select id="cfg_initial_state">
+                  <option>running</option><option>paused</option><option>stopped</option>
+                </select>
+              </label>
+              <label class="set-field"><span>Stake amount</span><input id="cfg_stake_amount" type="text" placeholder="unlimited"></label>
+              <label class="set-field"><span>Stake currency</span><input id="cfg_stake_currency" type="text"></label>
+              <label class="set-field"><span>Tradable balance ratio</span><input id="cfg_tradable_balance_ratio" type="number" step="0.01" min="0" max="1"></label>
+              <label class="set-field"><span>Fiat display</span><input id="cfg_fiat_display_currency" type="text"></label>
+              <label class="set-field"><span>Dry-run wallet (USDT)</span><input id="cfg_dry_run_wallet" type="number" step="any" min="0"></label>
+              <label class="set-field"><span>Process only new candles</span>
+                <select id="cfg_process_only_new_candles"><option value="true">true</option><option value="false">false</option></select>
+              </label>
+              <label class="set-field"><span>Cancel open orders on exit</span>
+                <select id="cfg_cancel_open_orders_on_exit"><option value="true">true</option><option value="false">false</option></select>
+              </label>
+              <label class="set-field"><span>Dry run</span>
+                <select id="cfg_dry_run"><option value="true">true (paper)</option><option value="false">false (REAL MONEY)</option></select>
+              </label>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:12px">
+            <div class="panel">
+              <div class="panel-head"><h2>Exchange &amp; Pairs</h2><span class="meta">pairlists</span></div>
+              <div class="kv" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px">
+                <label class="set-field"><span>Exchange</span><input id="cfg_exchange_name" type="text"></label>
+                <label class="set-field"><span>Pair whitelist (one per line)</span>
+                  <textarea id="cfg_pair_whitelist" rows="5" style="font-family:var(--mono);font-size:11px;resize:vertical"></textarea>
+                </label>
+                <label class="set-field"><span>Pair blacklist (one per line)</span>
+                  <textarea id="cfg_pair_blacklist" rows="3" style="font-family:var(--mono);font-size:11px;resize:vertical"></textarea>
+                </label>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head"><h2>Notifications</h2><span class="meta">telegram</span></div>
+              <div class="kv" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px">
+                <label class="set-field"><span>Telegram enabled</span>
+                  <select id="cfg_tg_enabled"><option value="false">false</option><option value="true">true</option></select>
+                </label>
+                <label class="set-field"><span>Bot token</span><input id="cfg_tg_token" type="password" autocomplete="off"></label>
+                <label class="set-field"><span>Chat ID</span><input id="cfg_tg_chat_id" type="text"></label>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head"><h2>REST API</h2><span class="meta">webserver</span></div>
+              <div class="kv" style="padding:14px 16px;display:grid;grid-template-columns:1fr 1fr;gap:10px 16px">
+                <label class="set-field"><span>Enabled</span>
+                  <select id="cfg_api_enabled"><option value="true">true</option><option value="false">false</option></select>
+                </label>
+                <label class="set-field"><span>Listen port</span><input id="cfg_api_port" type="number"></label>
+                <label class="set-field"><span>Listen IP</span><input id="cfg_api_ip" type="text"></label>
+                <label class="set-field"><span>Username</span><input id="cfg_api_user" type="text"></label>
+                <label class="set-field"><span>Password</span><input id="cfg_api_pass" type="password" autocomplete="off"></label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script>
+/* ============================================================
+   DATA
+   ============================================================ */
+let trades = [];
+let activityLog = [];
+let botRunning = true;
+let entryStopped = false;
+let currentFilter = 'all';
+
+/* ============================================================
+   HELPERS
+   ============================================================ */
+const fmt = (n, d=2) => n.toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d});
+const pnl = t => ((t.current_rate - t.open_rate) / t.open_rate) * 100 * (t.trade_direction === 'short' ? -1 : 1);
+const pnlVal = t => (t.current_rate - t.open_rate) * t.amount * (t.trade_direction === 'short' ? -1 : 1);
+
+function pairIconClass(pair) {
+  const base = pair.split('/')[0].toLowerCase();
+  return ['btc','eth','sol','avax','link','doge','bnb','xrp'].includes(base) ? base : 'btc';
+}
+
+function pairRow(t) {
+  const p = pnl(t);
+  const v = pnlVal(t);
+  const cls = p >= 0 ? 'pos' : 'neg';
+  const open = t.is_open;
+  const side = t.trade_direction || 'long';
+  return `
+    <tr data-id="${t.id}">
+      <td>
+        <div class="pair-cell">
+          <div class="pair-icon ${pairIconClass(t.pair)}">${t.pair.slice(0,1)}</div>
+          <div class="pair-info">
+            <span class="sym">${t.pair}</span>
+            <span class="strat">${t.strategy || 'SampleStrategy'}</span>
+          </div>
+        </div>
+      </td>
+      <td><span class="badge-side ${side}">${side.toUpperCase()}</span></td>
+      <td class="num-cell">${fmt(t.open_rate, t.open_rate < 1 ? 4 : 2)}</td>
+      <td class="num-cell">${fmt(t.current_rate, t.current_rate < 1 ? 4 : 2)}</td>
+      <td class="num-cell dim">${t.amount}</td>
+      <td class="pnl-cell ${cls}">
+        <span class="val">${v >= 0 ? '+' : ''}${fmt(v)}</span>
+        <span class="pct">${p >= 0 ? '+' : ''}${p.toFixed(2)}%</span>
+      </td>
+      <td class="num-cell dim">${t.duration || '—'}</td>
+      <td>
+        <div class="row-actions">
+          ${open ? `<button class="icon-btn danger" title="Force exit" onclick="forceExit(${t.id})">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>` : `<button class="icon-btn" title="View details">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>`}
+        </div>
+      </td>
+    </tr>
+  `;
+}
+
+/* ============================================================
+   RENDER
+   ============================================================ */
+function renderTables() {
+  const open = trades.filter(t => t.is_open);
+  const openBody = document.getElementById('openTradesBody');
+  const allBody = document.getElementById('allTradesBody');
+  const openCount = document.getElementById('openCount');
+  const tradeCount = document.getElementById('tradeCount');
+
+  openBody.innerHTML = open.length
+    ? open.map(pairRow).join('')
+    : `<tr><td colspan="8" class="empty">Açık pozisyon yok</td></tr>`;
+
+  let filtered = trades.slice();
+  if (currentFilter === 'open')   filtered = filtered.filter(t => t.is_open);
+  if (currentFilter === 'profit') filtered = filtered.filter(t => pnl(t) >= 0);
+  if (currentFilter === 'loss')   filtered = filtered.filter(t => pnl(t) < 0);
+  const q = (document.getElementById('tradeSearch').value || '').toLowerCase();
+  if (q) filtered = filtered.filter(t => t.pair.toLowerCase().includes(q));
+
+  allBody.innerHTML = filtered.length
+    ? filtered.map(pairRow).join('')
+    : `<tr><td colspan="8" class="empty">Eşleşen kayıt yok</td></tr>`;
+
+  openCount.textContent = `${open.length} active`;
+  tradeCount.textContent = open.length;
+}
+
+function updateStats() {
+  const open = trades.filter(t => t.is_open);
+  const closed = trades.filter(t => !t.is_open);
+  const totalOpenPnl = open.reduce((s, t) => s + pnlVal(t), 0);
+  const totalClosedPnl = closed.reduce((s, t) => s + (t.close_profit_abs || 0), 0);
+
+  const openEl = document.getElementById('openPnl');
+  openEl.textContent = (totalOpenPnl >= 0 ? '+' : '') + '$' + fmt(Math.abs(totalOpenPnl));
+  openEl.className = 'stat-value ' + (totalOpenPnl >= 0 ? 'pos' : 'neg');
+
+  const profEl = document.getElementById('totalProfit');
+  profEl.textContent = (totalClosedPnl >= 0 ? '+' : '-') + '$' + fmt(Math.abs(totalClosedPnl));
+  profEl.className = 'stat-value ' + (totalClosedPnl >= 0 ? 'pos' : 'neg');
+
+  document.getElementById('openCount').textContent = `${open.length} active`;
+}
+
+function pushActivity(msg, cls='') {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2,'0');
+  const mm = String(now.getMinutes()).padStart(2,'0');
+  activityLog.unshift({ t: `${hh}:${mm}`, msg });
+  activityLog = activityLog.slice(0, 20);
+  renderActivity();
+}
+
+function renderActivity() {
+  const el = document.getElementById('activityLog');
+  el.innerHTML = activityLog.length
+    ? activityLog.map(a => `<div class="log-item"><span class="t">${a.t}</span><span class="msg">${a.msg}</span></div>`).join('')
+    : `<div class="log-item"><span class="t">--:--</span><span class="msg">Bot started · waiting for signals</span></div>`;
+}
+
+/* ============================================================
+   ACTIONS
+   ============================================================ */
+async function forceExit(id) {
+  const t = trades.find(x => x.id === id);
+  if (!t || !t.is_open) return;
+  try {
+    await apiPost('/api/v1/forceexit', {tradeid: String(id)});
+    pushActivity(`<b>Force exit</b> ${t.pair}`);
+    await refreshTrades();
+  } catch (e) {
+    alert('Force exit başarısız: ' + e.message);
+  }
+}
+
+document.getElementById('forceExitAllBtn').addEventListener('click', async () => {
+  const open = trades.filter(t => t.is_open);
+  if (!open.length) return alert('Kapatılacak açık pozisyon yok.');
+  if (!confirm(`${open.length} açık pozisyon force exit ile kapatılsın mı?`)) return;
+  try {
+    await apiPost('/api/v1/forceexit', {tradeid: 'all'});
+    pushActivity(`<b>Force exit all</b> (${open.length} positions)`);
+    await refreshTrades();
+  } catch (e) {
+    alert('Force exit başarısız: ' + e.message);
+  }
+});
+
+document.getElementById('stopEntryBtn').addEventListener('click', async () => {
+  entryStopped = !entryStopped;
+  const btn = document.getElementById('stopEntryBtn');
+  btn.textContent = entryStopped ? 'Resume Entry' : 'Stop Entry';
+  btn.style.color = entryStopped ? 'var(--amber)' : '';
+  btn.style.borderColor = entryStopped ? 'var(--amber-bd)' : '';
+  try {
+    await apiPost(entryStopped ? '/api/v1/stopentry' : '/api/v1/start');
+    pushActivity(entryStopped ? '<b>Entries stopped</b>' : '<b>Bot started</b>', entryStopped ? 'a' : 'g');
+  } catch (e) { /* UI still toggles locally */ }
+});
+
+document.getElementById('toggleBtn').addEventListener('click', async () => {
+  botRunning = !botRunning;
+  const pill = document.getElementById('statusPill');
+  const btn = document.getElementById('toggleBtn');
+  pill.className = 'status-pill ' + (botRunning ? 'running' : 'stopped');
+  pill.querySelector('.lbl').textContent = botRunning ? 'RUNNING' : 'STOPPED';
+  btn.className = 'btn ' + (botRunning ? 'primary' : 'danger');
+  btn.querySelector('span').textContent = botRunning ? 'Stop Bot' : 'Start Bot';
+  try {
+    await apiPost(botRunning ? '/api/v1/stop' : '/api/v1/start');
+    pushActivity(botRunning ? '<b>Bot stopped</b>' : '<b>Bot started</b>', botRunning ? 'r' : 'g');
+  } catch (e) { /* UI still toggles locally */ }
+});
+
+document.getElementById('refreshBtn').addEventListener('click', refreshTrades);
+
+/* ============================================================
+   NAV / VIEW SWITCH
+   ============================================================ */
+const viewMeta = {
+  dashboard:  { title:'Dashboard',  crumb:'overview' },
+  trades:     { title:'Trades',     crumb:'all positions' },
+  logs:       { title:'Logs',       crumb:'live terminal' },
+  backtest:   { title:'Backtest',   crumb:'simulation' },
+  hyperopt:   { title:'Hyperopt',   crumb:'optimization' },
+  freqai:     { title:'FreqAI',     crumb:'adaptive ml' },
+  strategies: { title:'Strategies', crumb:'library' },
+  settings:   { title:'Settings',   crumb:'configuration' },
+};
+
+function switchView(name) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  const view = document.getElementById('view-' + name);
+  if (view) view.classList.add('active');
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === name));
+  document.getElementById('viewTitle').textContent = viewMeta[name].title;
+  document.getElementById('viewCrumb').textContent = viewMeta[name].crumb;
+  document.querySelector('.content').scrollTop = 0;
+  if (name === 'dashboard') drawChart();
+}
+
+document.querySelectorAll('.nav-item').forEach(n => {
+  n.addEventListener('click', () => switchView(n.dataset.view));
+});
+
+/* ============================================================
+   FILTERS / SEARCH
+   ============================================================ */
+document.querySelectorAll('[data-filter]').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('[data-filter]').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    currentFilter = tab.dataset.filter;
+    renderTables();
+  });
+});
+document.getElementById('tradeSearch').addEventListener('input', renderTables);
+
+/* ============================================================
+   CLOCK
+   ============================================================ */
+function tickClock() {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2,'0');
+  const mm = String(now.getMinutes()).padStart(2,'0');
+  const ss = String(now.getSeconds()).padStart(2,'0');
+  document.getElementById('clock').textContent = `${hh}:${mm}:${ss}`;
+}
+tickClock();
+setInterval(tickClock, 1000);
+
+/* ============================================================
+   EQUITY CHART (canvas)
+   ============================================================ */
+let equityData = [];
+let portfolioValueNum = 990;
+let chartHit = [];
+
+function seedRandom(seed) {
+  let s = seed;
+  return () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
+}
+
+function generateEquity() {
+  const rnd = seedRandom(42);
+  let v = 1000;
+  const arr = [v];
+  for (let i = 1; i < 90; i++) {
+    const trend = 0.0009;
+    const noise = (rnd() - 0.48) * 0.028;
+    v = v * (1 + trend + noise);
+    arr.push(v);
+  }
+  return arr;
+}
+
+function drawChart() {
+  const canvas = document.getElementById('equityChart');
+  if (!canvas) return;
+  const wrap = canvas.parentElement;
+  const rect = wrap.getBoundingClientRect();
+  const W = rect.width - 16;
+  const H = 240;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  canvas.style.width = W + 'px';
+  canvas.style.height = H + 'px';
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  if (!equityData.length) equityData = new Array(60).fill(portfolioValueNum);
+
+  const pad = { top: 16, right: 12, bottom: 24, left: 52 };
+  const cw = W - pad.left - pad.right;
+  const ch = H - pad.top - pad.bottom;
+
+  const min = Math.min(...equityData) * 0.998;
+  const max = Math.max(...equityData) * 1.002;
+  const range = max - min;
+
+  // Horizontal grid + y labels
+  ctx.font = '10px JetBrains Mono, monospace';
+  ctx.fillStyle = '#5e6878';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  const lines = 4;
+  for (let i = 0; i <= lines; i++) {
+    const y = pad.top + (ch / lines) * i;
+    const val = max - (range / lines) * i;
+    ctx.strokeStyle = '#1e2533';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y + 0.5);
+    ctx.lineTo(pad.left + cw, y + 0.5);
+    ctx.stroke();
+    ctx.fillText('$' + Math.round(val).toLocaleString(), pad.left - 8, y);
+  }
+
+  // Points
+  const pts = equityData.map((v, i) => ({
+    x: pad.left + (i / (equityData.length - 1)) * cw,
+    y: pad.top + ch - ((v - min) / range) * ch,
+    v
+  }));
+  chartHit = pts;
+
+  // Gradient fill
+  const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + ch);
+  grad.addColorStop(0, 'rgba(0,214,143,0.20)');
+  grad.addColorStop(0.7, 'rgba(0,214,143,0.04)');
+  grad.addColorStop(1, 'rgba(0,214,143,0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pad.top + ch);
+  pts.forEach(p => ctx.lineTo(p.x, p.y));
+  ctx.lineTo(pts[pts.length - 1].x, pad.top + ch);
+  ctx.closePath();
+  ctx.fill();
+
+  // Line
+  ctx.strokeStyle = '#00d68f';
+  ctx.lineWidth = 1.8;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+  ctx.stroke();
+
+  // Final point marker
+  const last = pts[pts.length - 1];
+  ctx.fillStyle = '#00d68f';
+  ctx.beginPath();
+  ctx.arc(last.x, last.y, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#0f131b';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+/* Chart hover tooltip */
+(function setupChartHover() {
+  const wrap = document.querySelector('.chart-wrap');
+  const tt = document.getElementById('chartTooltip');
+  const ttVal = document.getElementById('ttVal');
+  wrap.addEventListener('mousemove', (e) => {
+    if (!chartHit.length) return;
+    const rect = wrap.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    let nearest = chartHit[0];
+    let best = Infinity;
+    for (const p of chartHit) {
+      const d = Math.abs(p.x - mx);
+      if (d < best) { best = d; nearest = p; }
+    }
+    tt.classList.add('show');
+    tt.style.left = nearest.x + 'px';
+    tt.style.top = (nearest.y - 8) + 'px';
+    ttVal.textContent = '$' + nearest.v.toFixed(2);
+  });
+  wrap.addEventListener('mouseleave', () => tt.classList.remove('show'));
+})();
+
+/* ============================================================
+   REAL DATA — Freqtrade REST API
+   ============================================================ */
+const API = '/ft';
+const WEBUI_TOKEN = new URLSearchParams(location.search).get('token') || localStorage.getItem('webui_token') || '';
+if (WEBUI_TOKEN) localStorage.setItem('webui_token', WEBUI_TOKEN);
+const AUTH = 'Basic ' + btoa('freqtrader:ChangeMePlease123!');
+const HDRS = {Authorization: AUTH, 'X-Webui-Token': WEBUI_TOKEN};
+
+async function apiFetch(url, opts = {}) {
+  opts.headers = {...(opts.headers || {}), 'X-Webui-Token': WEBUI_TOKEN};
+  return fetch(url, opts);
+}
+
+async function apiGet(path) {
+  const res = await fetch(API + path, {headers: HDRS});
+  if (!res.ok) throw new Error(`${path} → ${res.status}`);
+  return res.json();
+}
+
+async function apiPost(path, body) {
+  const res = await fetch(API + path, {
+    method: 'POST',
+    headers: {...HDRS, 'Content-Type': 'application/json'},
+    body: JSON.stringify(body || {}),
+  });
+  if (!res.ok) throw new Error(`${path} → ${res.status}`);
+  return res.json();
+}
+
+function mapTrade(t, currentRate) {
+  return {
+    id: t.trade_id,
+    pair: t.pair,
+    is_open: t.is_open,
+    trade_direction: t.is_short ? 'short' : 'long',
+    open_rate: t.open_rate,
+    current_rate: currentRate || t.close_rate || t.open_rate,
+    amount: t.amount,
+    strategy: t.strategy || '',
+    enter_tag: t.enter_tag || '',
+    duration: t.is_open
+      ? fmtDuration(Date.now() - (t.open_timestamp || Date.now()))
+      : (t.trade_duration || '—'),
+    close_profit_abs: t.close_profit_abs || t.profit_abs || 0,
+  };
+}
+
+function fmtDuration(ms) {
+  const m = Math.floor(ms / 60000);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ${m % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+async function refreshTrades() {
+  try {
+    const [history, open] = await Promise.all([
+      apiGet('/api/v1/trades?limit=500'),
+      apiGet('/api/v1/status'),
+    ]);
+    const openMap = {};
+    (Array.isArray(open) ? open : []).forEach(t => { openMap[t.trade_id] = t.current_rate; });
+    const list = Array.isArray(history) ? history : (history.trades || []);
+    trades = list.map(t => mapTrade(t, openMap[t.trade_id]));
+    renderTables();
+    updateStats();
+    document.getElementById('uptimeMeta').textContent = `${trades.filter(t => t.is_open).length} open`;
+  } catch (e) {
+    /* API kapalıysa demo veri göster */
+    if (!trades.length) {
+      trades = [
+        { id:1, pair:'BTC/USDT', is_open:true,  trade_direction:'long',  open_rate:43250.50, current_rate:43890.20, amount:0.023, strategy:'SampleStrategy', duration:'2h 14m', close_profit_abs:0 },
+        { id:2, pair:'ETH/USDT', is_open:true,  trade_direction:'long',  open_rate:2285.30,  current_rate:2268.10,  amount:0.42,  strategy:'SampleStrategy', duration:'5h 32m', close_profit_abs:0 },
+        { id:3, pair:'SOL/USDT', is_open:true,  trade_direction:'short', open_rate:98.40,    current_rate:101.20,  amount:8.5,   strategy:'SampleStrategy', duration:'45m',   close_profit_abs:0 },
+      ];
+      renderTables();
+      updateStats();
+    }
+  }
+}
+
+async function refreshProfit() {
+  try {
+    const p = await apiGet('/api/v1/profit');
+    const closed = p.profit_closed_coin || 0;
+    const all = p.profit_all_coin || 0;
+    const el = document.getElementById('totalProfit');
+    el.textContent = (closed >= 0 ? '+' : '-') + '$' + fmt(Math.abs(closed));
+    el.className = 'stat-value ' + (closed >= 0 ? 'pos' : 'neg');
+    const bal = await apiGet('/api/v1/balance');
+    portfolioValueNum = bal.value || portfolioValueNum;
+    document.getElementById('portfolioValue').textContent = '$' + fmt(portfolioValueNum);
+    const wr = p.trade_count ? Math.round((p.winning_trades / p.trade_count) * 1000) / 10 : null;
+    if (wr !== null) {
+      document.querySelectorAll('.stat')[2].querySelector('.stat-value').textContent = wr + '%';
+      document.querySelectorAll('.stat')[2].querySelector('.stat-sub').innerHTML = `from <b style="color:var(--text);font-weight:600">${p.trade_count}</b> trades`;
+    }
+  } catch (e) { /* offline */ }
+}
+
+async function refreshEquity() {
+  try {
+    const d = await apiGet('/api/v1/daily');
+    const rows = (d.data || []).slice().reverse(); // eskiden yeniye
+    if (!rows.length) { equityData = []; drawChart(); return; }
+    let cum = 0;
+    equityData = rows.map(r => {
+      cum += r.abs_profit || 0;
+      return (r.starting_balance || 1000) + cum;
+    });
+    drawChart();
+  } catch (e) { /* offline */ }
+}
+
+/* Auto-refresh */
+refreshTrades();
+refreshProfit();
+refreshEquity();
+setInterval(refreshTrades, 5000);
+setInterval(refreshProfit, 30000);
+setInterval(refreshEquity, 60000);
+
+/* ============================================================
+   LOGS — live terminal with level filter, search, auto-scroll
+   ============================================================ */
+let logLines = [];
+let logLevelFilter = 'all';
+let logSearch = '';
+let autoScroll = true;
+let logOffset = 0;
+
+async function fetchLogs() {
+  try {
+    const res = await apiGet('/api/v1/logs?limit=200');
+    if (res.logs && Array.isArray(res.logs)) {
+      logLines = res.logs;
+      renderLogs();
+      document.getElementById('logStatus').textContent = `last ${res.logs.length} lines`;
+    }
+  } catch (e) {
+    document.getElementById('logStatus').textContent = 'error: ' + e.message;
+  }
+}
+
+function renderLogs() {
+  const term = document.getElementById('logTerminal');
+  const filter = logLevelFilter;
+  const q = logSearch.toLowerCase();
+
+  const filtered = logLines.filter(l => {
+    if (filter !== 'all' && l.level !== filter) return false;
+    if (q && !l.msg.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  term.innerHTML = filtered.map(l => {
+    const ts = l.ts || '';
+    const lvl = l.level || 'INFO';
+    const msg = l.msg || '';
+    // highlight pairs, strategies, numbers
+    const formatted = msg
+      .replace(/(BTC\/USDT|ETH\/USDT|SOL\/USDT|BNB\/USDT)/g, '<span class="pair">$1</span>')
+      .replace(/(SampleStrategy|TrendRider|MomentumX)/g, '<span class="strat">$1</span>')
+      .replace(/(\d+\.?\d*)/g, '<span class="num">$1</span>');
+    return `<div class="log-entry"><span class="log-ts">${ts}</span><span class="log-lvl-${lvl}">${lvl}</span><span class="log-msg">${formatted}</span></div>`;
+  }).join('');
+
+  if (autoScroll) {
+    term.scrollTop = term.scrollHeight;
+  }
+}
+
+document.getElementById('clearLogsBtn').addEventListener('click', () => {
+  logLines = [];
+  renderLogs();
+});
+
+document.getElementById('toggleScrollBtn').addEventListener('click', (e) => {
+  autoScroll = !autoScroll;
+  e.target.textContent = autoScroll ? 'Auto-scroll' : 'Manual';
+  e.target.style.color = autoScroll ? '' : 'var(--amber)';
+});
+
+document.querySelectorAll('[data-log-level]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-log-level]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    logLevelFilter = btn.dataset.logLevel;
+    renderLogs();
+  });
+});
+
+document.getElementById('logSearch').addEventListener('input', (e) => {
+  logSearch = e.target.value;
+  renderLogs();
+});
+
+// Start polling logs when entering the view
+document.querySelector('.nav-item[data-view="logs"]').addEventListener('click', () => {
+  fetchLogs();
+  if (!window.logInterval) {
+    window.logInterval = setInterval(fetchLogs, 3000);
+  }
+});
+
+// Stop polling when leaving the view
+document.querySelectorAll('.nav-item').forEach(n => {
+  n.addEventListener('click', () => {
+    if (n.dataset.view !== 'logs' && window.logInterval) {
+      clearInterval(window.logInterval);
+      window.logInterval = null;
+    }
+  });
+});
+
+/* ============================================================
+   STRATEGIES — list, edit, save, create, backtest, templates
+   ============================================================ */
+let currentStrategy = null;
+let backtestRunning = false;
+let showingTemplates = false;
+
+async function loadStrategies() {
+  showingTemplates = false;
+  document.getElementById('loadTemplatesBtn').textContent = 'Templates';
+  try {
+    const res = await apiFetch('/api/strategies');
+    const data = await res.json();
+    renderStrategyList(data.strategies || [], false);
+  } catch (e) {
+    console.error('strategies load error', e);
+  }
+}
+
+async function loadTemplates() {
+  showingTemplates = true;
+  document.getElementById('loadTemplatesBtn').textContent = 'Back';
+  // freqtrade/templates contains fixed templates
+  const templates = [
+    'sample_strategy.py',
+    'FreqaiExampleStrategy.py',
+    'FreqaiExampleHybridStrategy.py',
+  ];
+  renderStrategyList(templates, true);
+}
+
+function renderStrategyList(items, isTemplate) {
+  const list = document.getElementById('strategyList');
+  list.innerHTML = items.map(s => `
+    <div class="strat-item ${s === currentStrategy ? 'active' : ''}" data-name="${s}" data-template="${isTemplate}">
+      <span>${s}</span>
+      ${isTemplate ? '<span class="badge" style="background:var(--amber-bg);color:var(--amber)">template</span>' : ''}
+      ${!isTemplate && s === 'SampleStrategy.py' ? '<span class="badge">active</span>' : ''}
+    </div>
+  `).join('');
+
+  list.querySelectorAll('.strat-item').forEach(el => {
+    el.addEventListener('click', () => {
+      if (el.dataset.template === 'true') {
+        copyTemplateToStrategy(el.dataset.name);
+      } else {
+        loadStrategyEditor(el.dataset.name);
+      }
+    });
+  });
+}
+
+async function copyTemplateToStrategy(templateName) {
+  const name = prompt('Copy template "' + templateName + '" as new strategy name:');
+  if (!name) return;
+  try {
+    const res = await apiFetch('/api/template/copy', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({template: templateName, name}),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    await loadStrategies();
+    loadStrategyEditor(name + '.py');
+    pushActivity(`<b>Copied</b> ${templateName} → ${name}`);
+  } catch (e) {
+    alert('Copy failed: ' + e.message);
+  }
+}
+
+async function loadStrategyEditor(name) {
+  currentStrategy = name;
+  document.querySelectorAll('.strat-item').forEach(el => el.classList.toggle('active', el.dataset.name === name));
+  document.getElementById('editorTitle').textContent = name;
+
+  try {
+    const res = await apiFetch(`/api/strategy/${name}`);
+    const data = await res.json();
+    document.getElementById('strategyEditor').value = data.content || '';
+  } catch (e) {
+    document.getElementById('strategyEditor').value = '';
+  }
+}
+
+async function saveStrategy() {
+  if (!currentStrategy) return alert('Select a strategy first');
+  const content = document.getElementById('strategyEditor').value;
+  try {
+    const res = await apiFetch('/api/strategy/save', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: currentStrategy, content}),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    pushActivity(`<b>Saved</b> ${currentStrategy}`);
+  } catch (e) {
+    alert('Save failed: ' + e.message);
+  }
+}
+
+async function createStrategy() {
+  const name = prompt('New strategy name (no spaces):');
+  if (!name) return;
+  const template = confirm('Use minimal template?') ? 'minimal' : 'full';
+  try {
+    const res = await apiFetch('/api/strategy/create', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name, template}),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    await loadStrategies();
+    loadStrategyEditor(name);
+    pushActivity(`<b>Created</b> ${name}`);
+  } catch (e) {
+    alert('Create failed: ' + e.message);
+  }
+}
+
+async function aiOptimize() {
+  if (!currentStrategy) return alert('Select a strategy first');
+  const content = document.getElementById('strategyEditor').value;
+  try {
+    const res = await apiFetch('/api/ai/optimize', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: currentStrategy, content}),
+    });
+    const data = await res.json();
+    if (data.suggestion) {
+      alert('AI response: ' + data.suggestion);
+    } else if (data.error) {
+      throw new Error(data.error);
+    }
+  } catch (e) {
+    alert('AI optimize failed: ' + e.message);
+  }
+}
+
+/* Backtest */
+async function runBacktest() {
+  if (!currentStrategy) return alert('Select a strategy first');
+  if (backtestRunning) return alert('Backtest already running');
+
+  const timerange = document.getElementById('btTimerange').value || '';
+  const timeframe = document.getElementById('btTimeframe').value;
+  const stake = document.getElementById('btStake').value || 'unlimited';
+  const maxTrades = parseInt(document.getElementById('btMaxTrades').value) || 3;
+
+  document.getElementById('btStatus').textContent = 'running...';
+  document.getElementById('btResults').style.display = 'none';
+
+  try {
+    const res = await apiPost('/api/v1/backtest', {
+      strategy: currentStrategy,
+      timerange,
+      timeframe,
+      stake_amount: stake,
+      max_open_trades: maxTrades,
+      enable_protections: false,
+    });
+    if (res.error) throw new Error(res.error);
+    backtestRunning = true;
+    pollBacktest();
+  } catch (e) {
+    document.getElementById('btStatus').textContent = 'error: ' + e.message;
+  }
+}
+
+async function pollBacktest() {
+  try {
+    const res = await apiGet('/api/v1/backtest');
+    if (res.status === 'running') {
+      document.getElementById('btStatus').textContent = `running ${(res.progress * 100).toFixed(0)}%`;
+      setTimeout(pollBacktest, 2000);
+    } else if (res.status === 'ended' && res.backtest_result) {
+      backtestRunning = false;
+      document.getElementById('btStatus').textContent = 'done';
+      showBacktestResults(res.backtest_result);
+    } else if (res.status === 'error') {
+      backtestRunning = false;
+      document.getElementById('btStatus').textContent = 'error: ' + (res.status_msg || 'unknown');
+    }
+  } catch (e) {
+    backtestRunning = false;
+    document.getElementById('btStatus').textContent = 'error: ' + e.message;
+  }
+}
+
+function showBacktestResults(r) {
+  document.getElementById('btResults').style.display = 'block';
+  document.getElementById('btProfit').textContent = (r.profit_total?.toFixed(2) || 0) + ' USDT';
+  document.getElementById('btTrades').textContent = r.total_trades || 0;
+  document.getElementById('btWinRate').textContent = ((r.win_rate || 0) * 100).toFixed(1) + '%';
+  document.getElementById('btDrawdown').textContent = ((r.max_drawdown || 0) * 100).toFixed(2) + '%';
+  document.getElementById('btSharpe').textContent = (r.sharpe || 0).toFixed(2);
+  document.getElementById('btProfitFactor').textContent = (r.profit_factor || 0).toFixed(2);
+}
+
+document.getElementById('newStrategyBtn').addEventListener('click', createStrategy);
+document.getElementById('loadTemplatesBtn').addEventListener('click', () => {
+  if (showingTemplates) loadStrategies();
+  else loadTemplates();
+});
+document.getElementById('saveStrategyBtn').addEventListener('click', saveStrategy);
+document.getElementById('aiOptimizeBtn').addEventListener('click', aiOptimize);
+document.getElementById('runBacktestBtn').addEventListener('click', runBacktest);
+
+// Load strategies when entering the view
+document.querySelector('.nav-item[data-view="strategies"]').addEventListener('click', loadStrategies);
+
+/* ============================================================
+   SETTINGS — config.json read/write via local server
+   ============================================================ */
+const setStatus = (msg, ok=true) => {
+  const el = document.getElementById('settingsStatus');
+  el.textContent = msg;
+  el.style.color = ok ? 'var(--green)' : 'var(--red)';
+};
+
+const boolStr = v => v ? 'true' : 'false';
+const listToText = a => (Array.isArray(a) ? a : []).join('\n');
+const textToList = s => s.split('\n').map(x => x.trim()).filter(Boolean);
+
+async function loadStrategies() {
+  try {
+    const res = await apiFetch('/api/strategies');
+    const data = await res.json();
+    const sel = document.getElementById('cfg_strategy');
+    sel.innerHTML = (data.strategies || []).map(s => {
+      const name = s.replace('.py', '');
+      return `<option value="${name}">${name}</option>`;
+    }).join('');
+  } catch (e) {
+    console.error('strategies load error', e);
+  }
+}
+
+async function loadSettings() {
+  await loadStrategies();
+  try {
+    const res = await apiFetch('/api/config');
+    if (!res.ok) throw new Error('config fetch failed');
+    const c = await res.json();
+    const ex = c.exchange || {};
+    const tg = c.telegram || {};
+    const api = c.api_server || {};
+
+    document.getElementById('cfg_bot_name').value = c.bot_name || '';
+    document.getElementById('cfg_strategy').value = c.strategy || '';
+    document.getElementById('cfg_timeframe').value = c.timeframe || '5m';
+    document.getElementById('cfg_max_open_trades').value = c.max_open_trades ?? '';
+    document.getElementById('cfg_initial_state').value = c.initial_state || 'running';
+    document.getElementById('cfg_stake_amount').value = c.stake_amount ?? '';
+    document.getElementById('cfg_stake_currency').value = c.stake_currency || '';
+    document.getElementById('cfg_tradable_balance_ratio').value = c.tradable_balance_ratio ?? '';
+    document.getElementById('cfg_fiat_display_currency').value = c.fiat_display_currency || '';
+    document.getElementById('cfg_dry_run_wallet').value = c.dry_run_wallet ?? '';
+    document.getElementById('cfg_process_only_new_candles').value = boolStr(!!c.process_only_new_candles);
+    document.getElementById('cfg_cancel_open_orders_on_exit').value = boolStr(!!c.cancel_open_orders_on_exit);
+    document.getElementById('cfg_dry_run').value = boolStr(!!c.dry_run);
+
+    document.getElementById('cfg_exchange_name').value = ex.name || '';
+    document.getElementById('cfg_pair_whitelist').value = listToText(ex.pair_whitelist);
+    document.getElementById('cfg_pair_blacklist').value = listToText(ex.pair_blacklist);
+
+    document.getElementById('cfg_tg_enabled').value = boolStr(!!tg.enabled);
+    document.getElementById('cfg_tg_token').value = tg.token || '';
+    document.getElementById('cfg_tg_chat_id').value = tg.chat_id || '';
+
+    document.getElementById('cfg_api_enabled').value = boolStr(!!api.enabled);
+    document.getElementById('cfg_api_port').value = api.listen_port ?? '';
+    document.getElementById('cfg_api_ip').value = api.listen_ip_address || '';
+    document.getElementById('cfg_api_user').value = api.username || '';
+    document.getElementById('cfg_api_pass').value = api.password || '';
+
+    setStatus('loaded', true);
+  } catch (e) {
+    setStatus('config yüklenemedi — server.py çalışıyor mu?', false);
+  }
+}
+
+async function saveSettings() {
+  const num = id => {
+    const v = document.getElementById(id).value;
+    return v === '' ? undefined : (isNaN(Number(v)) ? v : Number(v));
+  };
+  const payload = {
+    bot_name: document.getElementById('cfg_bot_name').value,
+    timeframe: document.getElementById('cfg_timeframe').value,
+    max_open_trades: num('cfg_max_open_trades'),
+    initial_state: document.getElementById('cfg_initial_state').value,
+    stake_amount: document.getElementById('cfg_stake_amount').value === '' ? undefined : document.getElementById('cfg_stake_amount').value,
+    stake_currency: document.getElementById('cfg_stake_currency').value,
+    tradable_balance_ratio: num('cfg_tradable_balance_ratio'),
+    fiat_display_currency: document.getElementById('cfg_fiat_display_currency').value,
+    dry_run_wallet: num('cfg_dry_run_wallet'),
+    process_only_new_candles: document.getElementById('cfg_process_only_new_candles').value === 'true',
+    cancel_open_orders_on_exit: document.getElementById('cfg_cancel_open_orders_on_exit').value === 'true',
+    dry_run: document.getElementById('cfg_dry_run').value === 'true',
+    exchange: {
+      name: document.getElementById('cfg_exchange_name').value,
+      pair_whitelist: textToList(document.getElementById('cfg_pair_whitelist').value),
+      pair_blacklist: textToList(document.getElementById('cfg_pair_blacklist').value),
+    },
+    telegram: {
+      enabled: document.getElementById('cfg_tg_enabled').value === 'true',
+      token: document.getElementById('cfg_tg_token').value,
+      chat_id: document.getElementById('cfg_tg_chat_id').value,
+    },
+    api_server: {
+      enabled: document.getElementById('cfg_api_enabled').value === 'true',
+      listen_ip_address: document.getElementById('cfg_api_ip').value,
+      listen_port: num('cfg_api_port'),
+      username: document.getElementById('cfg_api_user').value,
+      password: document.getElementById('cfg_api_pass').value,
+    },
+  };
+
+  // strip undefined
+  const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+  payload.stake_amount = clean({v: payload.stake_amount}).v;
+  if (payload.stake_amount === undefined) delete payload.stake_amount;
+
+  try {
+    const res = await apiFetch('/api/config', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || 'save failed');
+
+    // Ask the running bot to reload config (best effort).
+    try { await apiPost('/api/v1/reload_config', {}); } catch (e) {}
+
+    setStatus('saved — config.json güncellendi', true);
+    pushActivity('<b>Config updated</b> via webui');
+  } catch (e) {
+    setStatus('kayıt hatası: ' + e.message, false);
+  }
+}
+
+document.getElementById('saveSettingsBtn').addEventListener('click', saveSettings);
+
+// load settings when the view is opened
+document.querySelector('.nav-item[data-view="settings"]').addEventListener('click', loadSettings);
+loadSettings();
+
+/* ============================================================
+   INIT
+   ============================================================ */
+renderTables();
+updateStats();
+window.addEventListener('resize', () => {
+  if (document.getElementById('view-dashboard').classList.contains('active')) drawChart();
+});
+requestAnimationFrame(drawChart);
+</script>
+</body>
+</html>

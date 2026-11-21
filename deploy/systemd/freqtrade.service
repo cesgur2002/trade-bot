@@ -1,0 +1,16 @@
+[Unit]
+Description=Freqtrade bot (dry-run)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/freqtrade-develop
+EnvironmentFile=-/opt/freqtrade-develop/.env
+ExecStart=/opt/freqtrade-develop/.venv/bin/freqtrade trade --userdir user_data -c user_data/config.json --strategy SampleStrategy
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=Freqtrade WebUI server
+After=network-online.target freqtrade.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/freqtrade-develop/webui
+EnvironmentFile=-/opt/freqtrade-develop/.env
+ExecStart=/usr/bin/python3 server.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
