@@ -8,7 +8,7 @@ Cloudflare üzerinden kimlik doğrulamalı uzak erişim içerir.
 
 ## Mimari
 
-```
+```text
 Tarayıcı → Cloudflare Worker (login + auth + proxy)
               ├── /, /login      → panel (worker/public)
               ├── /api/*         → webui/server.py (lokal)
@@ -21,7 +21,7 @@ Tarayıcı → Cloudflare Worker (login + auth + proxy)
 - **Bot:** `freqtrade trade` — dry-run, spot, `RSIMACDStrategy`, 4 pair (BTC/ETH/SOL/BNB)
 - **Panel:** `webui/index.html` + `webui/server.py` — dashboard, loglar, stratejiler, backtest, ayarlar
 - **Auth:** Cloudflare Worker + D1 (`freqtrade-users`): `users`, `settings`, `reset_codes`
-- **Deploy:** `worker/` → `npx wrangler deploy` → https://freqtrade-panel.cesgts2002.workers.dev
+- **Deploy:** `worker/` → `npx wrangler deploy` → <https://freqtrade-panel.cesgts2002.workers.dev>
 
 ## Hızlı başlangıç
 
@@ -44,7 +44,7 @@ cd worker && npx wrangler deploy
 
 ## Klasör yapısı
 
-```
+```text
 ├── freqtrade/              # Freqtrade çekirdeği (upstream)
 ├── user_data/
 │   ├── config.json         # Bot config (gitignore'da — secret içerir)
@@ -66,7 +66,7 @@ cd worker && npx wrangler deploy
 ## Stratejiler
 
 | Strateji | 6 ay backtest | Durum |
-|---|---|---|
+| --- | --- | --- |
 | SampleStrategy | -30.9% | Örnek |
 | RSIMACDStrategy | -1.06% | **Aktif** |
 

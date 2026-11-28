@@ -1,7 +1,7 @@
 # Freqtrade Trading Panel — Proje Dokümantasyonu
 
 > Son güncelleme: 2026-11-28
-> Repo: https://github.com/cesgur2002/trade-bot
+> Repo: <https://github.com/cesgur2002/trade-bot>
 
 ## 1. Proje Özeti
 
@@ -11,7 +11,7 @@ Binance borsasında **dry-run (sanal)** modda çalışan Freqtrade botu + üzeri
 
 ## 2. Sistem Mimarisi
 
-```
+```text
 ┌─────────────┐   HTTPS    ┌──────────────────────────┐
 │   Tarayıcı  │ ────────▶  │  Cloudflare Worker       │
 │             │            │  freqtrade-panel         │
@@ -49,7 +49,7 @@ D1 veritabanı (Cloudflare): freqtrade-users
 ## 3. Bileşenler
 
 | Bileşen | Konum | Açıklama |
-|---|---|---|
+| --- | --- | --- |
 | Freqtrade bot | `freqtrade/` + `user_data/` | Trading motoru, dry-run modu |
 | Web panel | `webui/index.html`, `webui/server.py` | Dashboard, loglar, stratejiler, ayarlar |
 | Cloudflare Worker | `worker/src/index.ts` | Auth (login, session), proxy, login sayfası üretimi |
@@ -66,7 +66,7 @@ D1 veritabanı (Cloudflare): freqtrade-users
 ## 5. Mevcut Durum
 
 - [x] Bot çalışıyor (dry-run, RSIMACDStrategy, 4 pair: BTC/ETH/SOL/BNB)
-- [x] Panel canlı: https://freqtrade-panel.cesgts2002.workers.dev
+- [x] Panel canlı: <https://freqtrade-panel.cesgts2002.workers.dev>
 - [x] Login: `admincesur` (D1, admin rolü)
 - [x] Canlı loglar, force-exit, start/stop, config kaydetme
 - [x] Strateji listeleme/düzenleme/oluşturma + gerçek backtest
@@ -77,7 +77,7 @@ D1 veritabanı (Cloudflare): freqtrade-users
 ## 6. Strateji Performansı (6 ay backtest, piyasa -%20)
 
 | Strateji | İşlem | Kâr | Drawdown |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | SampleStrategy | 184 | -30.9% | 34% |
 | RSIMACD (filtresiz) | 1147 | -55.2% | 55% |
 | **RSIMACDStrategy (aktif)** | 23 | **-1.06%** | 1.9% |
@@ -109,7 +109,7 @@ Aktif strateji: RSI<30 dip + RSI toparlanması + fiyat>EMA200 filtresi. Ayı piy
 ## 8. Bilinen Sorunlar / Riskler
 
 | Konu | Durum |
-|---|---|
+| --- | --- |
 | PC kapalıysa panel verisiz | Tunnel+bot lokal çalışıyor; Workers sadece frontend |
 | Sunucu saati Binance'tan ~10sn geride | Loglarda görüldü, sinyal zamanlamasını etkileyebilir |
 | `.env` içinde açık credential'lar | Cloudflare token + GitHub PAT sohbete yapıştırıldı → **rotate edilmeli** |
