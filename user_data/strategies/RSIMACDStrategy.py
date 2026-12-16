@@ -68,6 +68,29 @@ class RSIMACDStrategy(IStrategy):
     ema_trend = IntParameter(low=100, high=300, default=200, space="buy", optimize=True)
     volume_mult = RealParameter(low=0.5, high=2.0, default=1.0, space="buy", optimize=True)
 
+    # Risk guards: stop trading on stoploss streaks or account drawdown
+    @property
+    def protections(self):
+        return [
+            {
+                "method": "StoplossGuard",
+                "lookback_period_candles": 192,   # ~16 saat (5m)
+                "trade_limit": 4,
+                "stop_duration_candles": 72,      # ~6 saat mola
+                "required_profit": 0.0,
+                "only_per_pair": False,
+                "only_per_side": False,
+            },
+            {
+                "method": "MaxDrawdown",
+                "calculation_mode": "equity",
+                "lookback_period_candles": 576,   # ~48 saat
+                "trade_limit": 8,
+                "stop_duration_candles": 144,     # ~12 saat mola
+                "max_allowed_drawdown": 0.04,     # %4 drawdown'da dur
+            },
+        ]
+
     startup_candle_count: int = 250
 
     order_types = {
