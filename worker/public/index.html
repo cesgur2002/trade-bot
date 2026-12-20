@@ -981,6 +981,7 @@
    DATA
    ============================================================ */
 let trades = [];
+let cloudTrades = [];
 let activityLog = [];
 let botRunning = true;
 let entryStopped = false;
@@ -1026,7 +1027,7 @@ function pairRow(t) {
       <td class="num-cell dim">${t.duration || '—'}</td>
       <td>
         <div class="row-actions">
-          ${open ? `<button class="icon-btn danger" title="Force exit" onclick="forceExit(${t.id})">
+          ${open && !t.cloud ? `<button class="icon-btn danger" title="Force exit" onclick="forceExit(${t.id})">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>` : `<button class="icon-btn" title="View details">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -1041,7 +1042,8 @@ function pairRow(t) {
    RENDER
    ============================================================ */
 function renderTables() {
-  const open = trades.filter(t => t.is_open);
+  const all = trades.concat(cloudTrades);
+  const open = all.filter(t => t.is_open);
   const openBody = document.getElementById('openTradesBody');
   const allBody = document.getElementById('allTradesBody');
   const openCount = document.getElementById('openCount');
@@ -1051,7 +1053,7 @@ function renderTables() {
     ? open.map(pairRow).join('')
     : `<tr><td colspan="8" class="empty">Açık pozisyon yok</td></tr>`;
 
-  let filtered = trades.slice();
+  let filtered = all.slice();
   if (currentFilter === 'open')   filtered = filtered.filter(t => t.is_open);
   if (currentFilter === 'profit') filtered = filtered.filter(t => pnl(t) >= 0);
   if (currentFilter === 'loss')   filtered = filtered.filter(t => pnl(t) < 0);
@@ -1067,8 +1069,9 @@ function renderTables() {
 }
 
 function updateStats() {
-  const open = trades.filter(t => t.is_open);
-  const closed = trades.filter(t => !t.is_open);
+  const all = trades.concat(cloudTrades);
+  const open = all.filter(t => t.is_open);
+  const closed = all.filter(t => !t.is_open);
   const totalOpenPnl = open.reduce((s, t) => s + pnlVal(t), 0);
   const totalClosedPnl = closed.reduce((s, t) => s + (t.close_profit_abs || 0), 0);
 
@@ -1453,29 +1456,31 @@ async function refreshCloudBot() {
     const bots = selectedCloudBot ? cloudBotsAll.filter(b => b.name === selectedCloudBot) : cloudBotsAll;
     const botLabel = b => (b.label || b.name || '').replace('Regime','');
 
-    // --- trades global'ini worker bot verisiyle doldur ---
+    // --- trades global'ini worker bot verisiyle doldur (long+short+grid) ---
     const list = [];
     for (const b of bots) {
       for (const p of (b.pairs || [])) {
-        if (p.position === 'long') {
-          list.push({
-            id: `${b.name}-open-${p.pair}`, pair: p.pair.replace('USDT', '/USDT'), is_open: true,
-            trade_direction: 'long', open_rate: p.entry_price, current_rate: p.last_price || p.entry_price,
-            amount: p.amount, strategy: botLabel(b), duration: '—', close_profit_abs: 0,
-          });
-        }
+        if (p.position === 'flat') continue;
+        list.push({
+          id: `${b.name}-open-${p.pair}`, pair: p.pair.replace('USDT', '/USDT'), is_open: true,
+          trade_direction: p.position === 'short' ? 'short' : 'long',
+          open_rate: p.entry_price, current_rate: p.last_price || p.entry_price,
+          amount: p.amount, strategy: botLabel(b), duration: '—', close_profit_abs: 0,
+          cloud: true,
+        });
       }
       for (const t of (b.trades || [])) {
-        if (t.side !== 'SELL') continue;
+        if (t.side !== 'SELL' && t.side !== 'COVER') continue;
         list.push({
           id: `${b.name}-${t.id}`, pair: t.pair.replace('USDT', '/USDT'), is_open: false,
-          trade_direction: 'long', open_rate: t.entry_price || t.price, current_rate: t.price,
+          trade_direction: t.side === 'COVER' ? 'short' : 'long',
+          open_rate: t.entry_price || t.price, current_rate: t.price,
           amount: t.amount, strategy: botLabel(b), duration: '—',
-          close_profit_abs: t.pnl || 0,
+          close_profit_abs: t.pnl || 0, cloud: true,
         });
       }
     }
-    trades = list;
+    cloudTrades = list;
     renderTables();
     updateStats();
 
@@ -1536,15 +1541,15 @@ async function refreshCloudBot() {
       ? (bots[0] ? botLabel(bots[0]) : selectedCloudBot)
       : `${cloudBotsAll.length} strateji · combo`);
     // pozisyonlar: pair + canli pnl% (long ve short)
-    const posTxt = open.length ? open.slice(0, 6).map(p => {
+    const posTxt = open.length ? open.slice(0, 8).map(p => {
       const lp = p.last_price || p.entry_price;
       const pct = p.entry_price ? (p.position === 'short'
         ? (p.entry_price - lp) / p.entry_price * 100
         : (lp - p.entry_price) / p.entry_price * 100) : 0;
       const col = pct >= 0 ? '#00d68f' : '#ff5c6c';
-      const side = p.position === 'short' ? 'S' : 'L';
-      return `${side} ${p.pair.replace('USDT', '/USDT')} <span style="color:${col}">${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</span>`;
-    }).join(' · ') + (open.length > 6 ? ` · +${open.length - 6}` : '') : 'flat';
+      const side = p.position === 'short' ? 'SHORT' : 'LONG';
+      return `<span style="display:inline-block;padding:1px 7px;margin:1px 2px 1px 0;border-radius:10px;background:#1a2030;border:1px solid #2a3347;font-size:11px;white-space:nowrap"><b style="color:${col}">${side}</b> ${p.pair.replace('USDT', '/USDT')} <b style="color:${col}">${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</b></span>`;
+    }).join('') + (open.length > 8 ? `<span style="opacity:.5;font-size:11px">+${open.length - 8} daha</span>` : '') : 'flat';
     const posEl = document.getElementById('cbPositions');
     if (posEl) posEl.innerHTML = posTxt; // innerHTML: renkli span'ler icin
     // rejim + drawdown gostergesi
@@ -1570,11 +1575,20 @@ async function refreshCloudBot() {
       const labelOf = n => { const b = bots.find(x => x.name === n); return b ? botLabel(b) : n; };
       const sideIcon = t => t.side === 'BUY' ? '🟢' : t.side === 'SHORT' ? '🔻' : (t.pnl || 0) >= 0 ? '🟢' : '🔴';
       tradesEl.innerHTML = ts.length
-        ? `<div style="max-height:180px;overflow-y:auto">` + ts.map(t => {
+        ? `<div style="max-height:200px;overflow-y:auto">
+            <div style="display:grid;grid-template-columns:86px 1fr auto auto;gap:4px 10px;font-size:9.5px;letter-spacing:.06em;color:var(--text-3);text-transform:uppercase;padding-bottom:4px;border-bottom:1px solid #1e2533;margin-bottom:4px">
+              <span>Zaman</span><span>Bot / Pair</span><span>Fiyat</span><span>PnL</span>
+            </div>` + ts.map(t => {
             const when = new Date(t.ts).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-            const pnlTxt = t.pnl ? ` <span style="color:${t.pnl >= 0 ? '#00d68f' : '#ff5c6c'}">${t.pnl >= 0 ? '+' : ''}${Number(t.pnl).toFixed(2)}</span>` : '';
-            const reg = t.regime ? ` <span style="opacity:.45">[${t.regime}]</span>` : '';
-            return `<div style="padding:2px 0;border-bottom:1px solid #1a2030">${sideIcon(t)} <span style="opacity:.55">${when}</span> [${labelOf(t.bot)}] ${t.side} ${t.pair.replace('USDT', '/USDT')} @ ${Number(t.price).toFixed(4)}${pnlTxt}${reg}</div>`;
+            const pnlTxt = t.pnl ? `${t.pnl >= 0 ? '+' : ''}${Number(t.pnl).toFixed(2)}` : '—';
+            const pnlCol = t.pnl ? (t.pnl >= 0 ? '#00d68f' : '#ff5c6c') : 'var(--text-3)';
+            const sideCol = t.side === 'BUY' ? '#00d68f' : t.side === 'SHORT' ? '#ff5c6c' : pnlCol;
+            return `<div style="display:grid;grid-template-columns:86px 1fr auto auto;gap:4px 10px;font-size:11px;padding:3px 0;align-items:center">
+              <span style="opacity:.55">${when}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span style="color:${sideCol};font-weight:600">${t.side}</span> <span style="opacity:.7">[${labelOf(t.bot)}]</span> ${t.pair.replace('USDT', '/USDT')}</span>
+              <span style="opacity:.8">${Number(t.price).toFixed(4)}</span>
+              <span style="color:${pnlCol};font-weight:600;text-align:right">${pnlTxt}</span>
+            </div>`;
           }).join('') + `</div>`
         : `${bots.length} bot aktif — sinyal bekleniyor`;
     }
