@@ -271,6 +271,7 @@
   .kv-row .v.green{color:var(--green)}
   .kv-row .v.amber{color:var(--amber)}
   .kv-row .v.dim{color:var(--text-2)}
+  .kv-row .v.neg{color:var(--red)}
 
   /* Activity log */
   .log{padding:8px 16px 12px;font-size:11.5px}
@@ -618,12 +619,32 @@
                 <span class="meta" id="uptimeMeta">starting…</span>
               </div>
               <div class="kv">
-                <div class="kv-row"><span class="k">Strategy</span><span class="v">SampleStrategy</span></div>
-                <div class="kv-row"><span class="k">Exchange</span><span class="v green">Binance</span></div>
-                <div class="kv-row"><span class="k">Timeframe</span><span class="v dim">5m</span></div>
-                <div class="kv-row"><span class="k">Pairs</span><span class="v dim">4 whitelisted</span></div>
-                <div class="kv-row"><span class="k">Dry Run</span><span class="v amber">ENABLED</span></div>
+                <div class="kv-row"><span class="k">Strategy</span><span class="v" id="bsStrategy">—</span></div>
+                <div class="kv-row"><span class="k">Exchange</span><span class="v green" id="bsExchange">—</span></div>
+                <div class="kv-row"><span class="k">Timeframe</span><span class="v dim" id="bsTimeframe">—</span></div>
+                <div class="kv-row"><span class="k">Pairs</span><span class="v dim" id="bsPairs">—</span></div>
+                <div class="kv-row"><span class="k">Dry Run</span><span class="v amber" id="bsDryRun">—</span></div>
               </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Cloud Bot</h2>
+                <span class="meta">worker · 7/24</span>
+              </div>
+              <div class="set-field" style="margin:10px 16px 0">
+                <select id="botSelect" style="width:100%;font-size:12px"></select>
+              </div>
+              <div class="kv">
+                <div class="kv-row"><span class="k">Balance</span><span class="v" id="cbBalance">—</span></div>
+                <div class="kv-row"><span class="k">Positions</span><span class="v" id="cbPositions">—</span></div>
+                <div class="kv-row"><span class="k">Strategy</span><span class="v dim" id="cbStrategy">—</span></div>
+                <div class="kv-row"><span class="k">Pairs</span><span class="v dim">BTC ETH SOL BNB +6</span></div>
+                <div class="kv-row"><span class="k">Last run</span><span class="v dim" id="cbLastRun">—</span></div>
+                <div class="kv-row"><span class="k">Stop-loss</span><span class="v dim">-10%</span></div>
+              </div>
+              <div id="cbTrades" style="padding:0 16px 12px;font-family:var(--mono);font-size:11px;color:var(--text-3)"></div>
+              <div id="cbBoard" style="padding:0 16px 14px"></div>
             </div>
 
             <div class="panel">
@@ -1227,7 +1248,7 @@ function drawChart() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
 
-  if (!equityData.length) equityData = new Array(60).fill(portfolioValueNum);
+  if (equityData.length < 2) equityData = new Array(60).fill(equityData[0] ?? portfolioValueNum);
 
   const pad = { top: 16, right: 12, bottom: 24, left: 52 };
   const cw = W - pad.left - pad.right;
@@ -1375,6 +1396,177 @@ function fmtDuration(ms) {
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
+async function refreshBotStatus() {
+  try {
+    const res = await apiFetch('/api/config');
+    if (!res.ok) throw new Error('config fetch failed');
+    const c = await res.json();
+    const ex = c.exchange || {};
+    if (c.strategy) {
+      activeStrategyName = c.strategy;
+      if (typeof loadStrategies === 'function' && !showingTemplates) renderStrategyList(lastStrategyItems || [], false);
+    }
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('bsStrategy', c.strategy || '—');
+    set('bsExchange', (ex.name || '—').replace(/^./, ch => ch.toUpperCase()));
+    set('bsTimeframe', c.timeframe || '—');
+    const wl = Array.isArray(ex.pair_whitelist) ? ex.pair_whitelist : [];
+    set('bsPairs', wl.length ? `${wl.length} whitelisted` : '—');
+    set('bsDryRun', c.dry_run ? 'ENABLED' : 'DISABLED');
+    const dr = document.getElementById('bsDryRun');
+    if (dr) dr.className = 'v ' + (c.dry_run ? 'amber' : 'neg');
+    const exEl = document.getElementById('bsExchange');
+    if (exEl) exEl.className = 'v ' + (c.dry_run ? 'green' : 'neg');
+  } catch (e) { /* config endpoint yoksa placeholder kalır */ }
+}
+
+let cloudBotOk = false;
+let cloudBotsAll = [];
+let selectedCloudBot = null;
+
+async function refreshCloudBot() {
+  try {
+    const res = await apiFetch('/api/bot/status');
+    if (!res.ok) return;
+    const d = await res.json();
+    cloudBotOk = true;
+    cloudBotsAll = d.bots || [];
+
+    // bot secici (bir kez doldur)
+    const sel = document.getElementById('botSelect');
+    if (sel && sel.options.length <= 1 && cloudBotsAll.length) {
+      sel.innerHTML = '<option value="">Tümü (' + cloudBotsAll.length + ' bot)</option>' +
+        cloudBotsAll.map(b => `<option value="${b.name}">${b.label || b.name}</option>`).join('');
+      sel.onchange = () => { selectedCloudBot = sel.value || null; refreshCloudBot(); };
+    }
+
+    const bots = selectedCloudBot ? cloudBotsAll.filter(b => b.name === selectedCloudBot) : cloudBotsAll;
+    const botLabel = b => (b.label || b.name || '').replace('Regime','');
+
+    // --- trades global'ini worker bot verisiyle doldur ---
+    const list = [];
+    for (const b of bots) {
+      for (const p of (b.pairs || [])) {
+        if (p.position === 'long') {
+          list.push({
+            id: `${b.name}-open-${p.pair}`, pair: p.pair.replace('USDT', '/USDT'), is_open: true,
+            trade_direction: 'long', open_rate: p.entry_price, current_rate: p.last_price || p.entry_price,
+            amount: p.amount, strategy: botLabel(b), duration: '—', close_profit_abs: 0,
+          });
+        }
+      }
+      for (const t of (b.trades || [])) {
+        if (t.side !== 'SELL') continue;
+        list.push({
+          id: `${b.name}-${t.id}`, pair: t.pair.replace('USDT', '/USDT'), is_open: false,
+          trade_direction: 'long', open_rate: t.entry_price || t.price, current_rate: t.price,
+          amount: t.amount, strategy: botLabel(b), duration: '—',
+          close_profit_abs: t.pnl || 0,
+        });
+      }
+    }
+    trades = list;
+    renderTables();
+    updateStats();
+
+    // --- equity chart: botlarin bakiyelerini ts'e gore topla ---
+    const eqMap = new Map();
+    for (const b of bots) for (const e of (b.equity || [])) {
+      eqMap.set(e.ts, (eqMap.get(e.ts) || 0) + e.balance);
+    }
+    if (eqMap.size) {
+      equityData = [...eqMap.entries()].sort((a, b2) => a[0] - b2[0]).map(([, v]) => v);
+      drawChart();
+    }
+
+    // --- stats (toplam bakiye) ---
+    const bal = bots.reduce((s, b) => s + (b.balance || 0), 0);
+    const walletStart = bots.length * 1000;
+    portfolioValueNum = bal;
+    const pv = document.getElementById('portfolioValue');
+    if (pv) pv.textContent = '$' + fmt(bal);
+    const profit = bal - walletStart;
+    const tp = document.getElementById('totalProfit');
+    if (tp) {
+      tp.textContent = (profit >= 0 ? '+' : '-') + '$' + fmt(Math.abs(profit));
+      tp.className = 'stat-value ' + (profit >= 0 ? 'pos' : 'neg');
+      const allSells = bots.flatMap(b => (b.trades || []).filter(t => t.side === 'SELL'));
+      const wins = allSells.filter(t => (t.pnl || 0) > 0).length;
+      const wr = allSells.length ? Math.round(wins / allSells.length * 1000) / 10 : null;
+      const sub = tp.parentElement ? tp.parentElement.querySelector('.stat-sub') : null;
+      if (sub) sub.innerHTML = wr !== null
+        ? `win rate <b style="color:var(--text);font-weight:600">${wr}%</b> · ${allSells.length} closed · ${bots.length} bots`
+        : `${bots.length} bots · no closed trades yet`;
+    }
+    const open = bots.flatMap(b => (b.pairs || []).filter(p => p.position === 'long')
+      .map(p => ({ ...p, bot: b.name })));
+    const openPnl = open.reduce((s, p) => s + ((p.last_price || p.entry_price) - p.entry_price) * p.amount, 0);
+    const op = document.getElementById('openPnl');
+    if (op) {
+      op.textContent = (openPnl >= 0 ? '+' : '-') + '$' + fmt(Math.abs(openPnl));
+      op.className = 'stat-value ' + (openPnl >= 0 ? 'pos' : 'neg');
+      const sub = op.parentElement ? op.parentElement.querySelector('.stat-sub') : null;
+      if (sub) sub.innerHTML = `<b style="color:var(--text);font-weight:600">${open.length}</b> open positions`;
+    }
+
+    // --- bot status karti ---
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    set('bsStrategy', bots.length ? `${bots.length} strateji (combo)` : '—');
+    set('bsExchange', 'Binance');
+    set('bsTimeframe', '4h');
+    set('bsPairs', `${(bots[0] && bots[0].pairs || []).length || 10} whitelisted`);
+    set('bsDryRun', 'CLOUD · SANAL');
+    set('uptimeMeta', `${open.length} open · ${bots.length} cloud bots`);
+
+    // --- cloud bot mini kart ---
+    set('cbBalance', '$' + fmt(bal));
+    set('cbStrategy', selectedCloudBot
+      ? (bots[0] ? botLabel(bots[0]) : selectedCloudBot)
+      : `${cloudBotsAll.length} strateji · combo`);
+    set('cbPositions', open.length ? open.map(p => p.pair.replace('USDT', '/USDT')).join(', ') : 'flat');
+    if (d.last_run) {
+      const lr = new Date(d.last_run);
+      set('cbLastRun', lr.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
+    }
+    const tradesEl = document.getElementById('cbTrades');
+    if (tradesEl) {
+      const allTrades = bots.flatMap(b => (b.trades || []).slice(0, 4).map(t => ({ ...t, bot: b.name })));
+      allTrades.sort((a, b2) => b2.ts - a.ts);
+      const ts = allTrades.slice(0, 5);
+      const labelOf = n => { const b = bots.find(x => x.name === n); return b ? botLabel(b) : n; };
+      tradesEl.innerHTML = ts.length
+        ? ts.map(t => `<div>${t.side === 'BUY' ? '🟢' : '🔴'} [${labelOf(t.bot)}] ${t.pair.replace('USDT', '/USDT')} @ ${Number(t.price).toFixed(2)} <span style="opacity:.6">${t.pnl ? (t.pnl >= 0 ? '+' : '') + Number(t.pnl).toFixed(2) + ' USDT' : ''}</span></div>`).join('')
+        : `${bots.length} bot aktif — sinyal bekleniyor`;
+    }
+
+    // --- lider tablosu: tum botlar pnl'e gore sirali ---
+    const boardEl = document.getElementById('cbBoard');
+    if (boardEl && !selectedCloudBot && cloudBotsAll.length) {
+      const ranked = [...cloudBotsAll]
+        .map(b => ({ b, pnl: (b.balance || 0) - 1000 }))
+        .sort((a, b2) => b2.pnl - a.pnl);
+      const maxAbs = Math.max(...ranked.map(r => Math.abs(r.pnl)), 1);
+      boardEl.innerHTML =
+        `<div style="font-size:10px;letter-spacing:.08em;color:var(--text-3);margin-bottom:6px">LEADERBOARD · PnL</div>` +
+        ranked.slice(0, 10).map((r, i) => {
+          const pct = r.pnl / maxAbs * 100;
+          const col = r.pnl >= 0 ? '#00d68f' : '#ff5c6c';
+          return `<div style="display:flex;align-items:center;gap:8px;font-size:11px;margin-bottom:3px">
+            <span style="width:18px;color:var(--text-3)">${i + 1}</span>
+            <span style="width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${r.b.label || r.b.name}">${r.b.label || r.b.name}</span>
+            <div style="flex:1;height:4px;background:#1e2533;border-radius:2px;overflow:hidden">
+              <div style="height:100%;width:${Math.abs(pct).toFixed(1)}%;background:${col};${r.pnl < 0 ? 'margin-left:auto' : ''}"></div>
+            </div>
+            <span style="width:64px;text-align:right;color:${col};font-weight:600">${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)}</span>
+          </div>`;
+        }).join('') +
+        (ranked.length > 10 ? `<div style="font-size:10px;color:var(--text-3);margin-top:4px">+${ranked.length - 10} bot daha</div>` : '');
+    } else if (boardEl && selectedCloudBot) {
+      boardEl.innerHTML = '';
+    }
+  } catch (e) { /* worker bot yoksa sessiz */ }
+}
+
 async function refreshTrades() {
   try {
     const [history, open] = await Promise.all([
@@ -1389,15 +1581,11 @@ async function refreshTrades() {
     updateStats();
     document.getElementById('uptimeMeta').textContent = `${trades.filter(t => t.is_open).length} open`;
   } catch (e) {
-    /* API kapalıysa demo veri göster */
     if (!trades.length) {
-      trades = [
-        { id:1, pair:'BTC/USDT', is_open:true,  trade_direction:'long',  open_rate:43250.50, current_rate:43890.20, amount:0.023, strategy:'SampleStrategy', duration:'2h 14m', close_profit_abs:0 },
-        { id:2, pair:'ETH/USDT', is_open:true,  trade_direction:'long',  open_rate:2285.30,  current_rate:2268.10,  amount:0.42,  strategy:'SampleStrategy', duration:'5h 32m', close_profit_abs:0 },
-        { id:3, pair:'SOL/USDT', is_open:true,  trade_direction:'short', open_rate:98.40,    current_rate:101.20,  amount:8.5,   strategy:'SampleStrategy', duration:'45m',   close_profit_abs:0 },
-      ];
+      trades = [];
       renderTables();
-      updateStats();
+      const el = document.getElementById('openCount');
+      if (el) el.textContent = 'API bağlantısı yok';
     }
   }
 }
@@ -1439,9 +1627,12 @@ async function refreshEquity() {
 refreshTrades();
 refreshProfit();
 refreshEquity();
+refreshBotStatus();
+refreshCloudBot();
 setInterval(refreshTrades, 5000);
 setInterval(refreshProfit, 30000);
 setInterval(refreshEquity, 60000);
+setInterval(refreshCloudBot, 30000);
 
 /* ============================================================
    LOGS — live terminal with level filter, search, auto-scroll
@@ -1542,6 +1733,8 @@ document.querySelectorAll('.nav-item').forEach(n => {
 let currentStrategy = null;
 let backtestRunning = false;
 let showingTemplates = false;
+let activeStrategyName = '';
+let lastStrategyItems = [];
 
 async function loadStrategies() {
   showingTemplates = false;
@@ -1549,7 +1742,8 @@ async function loadStrategies() {
   try {
     const res = await apiFetch('/api/strategies');
     const data = await res.json();
-    renderStrategyList(data.strategies || [], false);
+    lastStrategyItems = data.strategies || [];
+    renderStrategyList(lastStrategyItems, false);
   } catch (e) {
     console.error('strategies load error', e);
   }
@@ -1573,7 +1767,7 @@ function renderStrategyList(items, isTemplate) {
     <div class="strat-item ${s === currentStrategy ? 'active' : ''}" data-name="${s}" data-template="${isTemplate}">
       <span>${s}</span>
       ${isTemplate ? '<span class="badge" style="background:var(--amber-bg);color:var(--amber)">template</span>' : ''}
-      ${!isTemplate && s === 'SampleStrategy.py' ? '<span class="badge">active</span>' : ''}
+      ${!isTemplate && activeStrategyName && s === activeStrategyName + '.py' ? '<span class="badge">active</span>' : ''}
     </div>
   `).join('');
 

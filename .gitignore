@@ -133,3 +133,6 @@ worker/node_modules/
 worker/.wrangler/
 worker/dist/
 patch*.js
+
+# strateji dosyalari yedeklensin
+!user_data/strategies/

@@ -1,0 +1,435 @@
+// Multi-strategy mini-bot — Cloudflare Worker + D1 + Telegram
+// Her strateji kendi sanal cuzdanini (1000 USDT) ve pozisyonlarini takip eder.
+// Ortak: 4h mumlar, Binance spot, %0.1 fee, -%10 stoploss.
+
+export interface BotEnv {
+  DB: D1Database;
+  TG_TOKEN?: string;
+  TG_CHAT_ID?: string;
+  BOT_PAIRS?: string;      // "BTCUSDT,ETHUSDT,..."
+  BOT_STAKE?: string;      // USDT per trade per bot
+}
+
+const FEE = 0.001;
+const EMA_PERIOD = 200;
+const RSI_PERIOD = 14;
+const RSI_ENTRY = 50;
+const RSI_EXIT = 45;
+const REGIME_SYMBOL = "BTCUSDT";
+const KLINE_LIMIT = 230;
+const STOPLOSS = 0.10;
+const WALLET_START = 1000;
+
+// --- Strateji tanimlari ---
+interface StratDef {
+  name: string;
+  label: string;
+  members: number[]; // BASE indeksleri — cogululuk oylamasi
+}
+
+interface Candle { t: number; h: number; l: number; c: number }
+interface Indicators {
+  closes: number[];
+  ema20: number[];
+  ema50: number[];
+  ema200: number[];
+  rsi: number[];
+  atr: number[];
+  dcUpper: number[]; // onceki N high'in max'i (shift'li)
+  dcLower: number[]; // onceki M low'un min'i (shift'li)
+}
+
+type SignalFn = StratDef["signal"];
+
+// 5 temel strateji (1b..5b) — sinyal fonksiyonlari
+const BASE: SignalFn[] = [
+  // 1b RSITrend: rejim + close>EMA200 + RSI14 50 cross
+  (ind, i, p, regime) => {
+    const trendUp = ind.closes[i] > ind.ema200[i];
+    const trendDn = ind.closes[i] < ind.ema200[i];
+    const rsiUp = ind.rsi[i] > RSI_ENTRY && ind.rsi[p] <= RSI_ENTRY;
+    const rsiDn = ind.rsi[i] < RSI_EXIT;
+    return { enter: regime && trendUp && rsiUp, exit: rsiDn || trendDn || !regime };
+  },
+  // 2b EMA50x200 cross
+  (ind, i, p) => {
+    const crossUp = ind.ema50[i] > ind.ema200[i] && ind.ema50[p] <= ind.ema200[p];
+    const crossDn = ind.ema50[i] < ind.ema200[i] && ind.ema50[p] >= ind.ema200[p];
+    return { enter: crossUp, exit: crossDn };
+  },
+  // 3b Donchian breakout
+  (ind, i) => {
+    const brk = ind.closes[i] > ind.dcUpper[i] && ind.closes[i] > ind.ema200[i];
+    const rev = ind.closes[i] < ind.dcLower[i] || ind.closes[i] < ind.ema200[i];
+    return { enter: brk, exit: rev };
+  },
+  // 4b Keltner ATR breakout
+  (ind, i, p) => {
+    const band = (idx: number) => ind.ema20[idx] + 2.0 * ind.atr[idx];
+    const brk = ind.closes[i] > band(i) && ind.closes[i] > band(p);
+    const rev = ind.closes[i] < ind.ema20[i];
+    return { enter: brk, exit: rev };
+  },
+  // 5b ensemble: 1b+2b+3b'nin 2/3 oylamasi
+  (ind, i, p, regime) => {
+    const votes = (idx: number) => {
+      const s1b = regime && ind.closes[idx] > ind.ema200[idx]
+        && ind.rsi[idx] > RSI_ENTRY && ind.rsi[idx - 1] <= RSI_ENTRY;
+      const s2b = ind.ema50[idx] > ind.ema200[idx] && ind.ema50[idx - 1] <= ind.ema200[idx - 1];
+      const s3b = ind.closes[idx] > ind.dcUpper[idx] && ind.closes[idx] > ind.ema200[idx];
+      const s1e = ind.rsi[idx] < RSI_EXIT || ind.closes[idx] < ind.ema200[idx] || !regime;
+      const s2e = ind.ema50[idx] < ind.ema200[idx] && ind.ema50[idx - 1] >= ind.ema200[idx - 1];
+      const s3e = ind.closes[idx] < ind.dcLower[idx] || ind.closes[idx] < ind.ema200[idx];
+      return { b: (s1b ? 1 : 0) + (s2b ? 1 : 0) + (s3b ? 1 : 0), e: (s1e ? 1 : 0) + (s2e ? 1 : 0) + (s3e ? 1 : 0) };
+    };
+    const cur = votes(i);
+    const prv = votes(p);
+    return { enter: cur.b >= 2 && prv.b < 2, exit: cur.e >= 2 && prv.e < 2 };
+  },
+];
+
+const BASE_NAMES = ["1b·RSITrend", "2b·EMA50x200", "3b·Donchian", "4b·Keltner", "5b·Ens3"];
+
+// 5 tek + tum kombinasyonlar (2'li..5'li) = 31 bot
+// members: BASE indeksleri; sinyal = cogululuk (esik = floor(k/2)+1)
+const STRATEGIES: StratDef[] = [];
+BASE.forEach((_, k) => STRATEGIES.push({ name: `b${k + 1}`, label: BASE_NAMES[k], members: [k] }));
+for (let mask = 1; mask < (1 << BASE.length); mask++) {
+  const idxs = BASE.map((_, k) => k).filter(k => mask & (1 << k));
+  if (idxs.length < 2) continue;
+  const name = idxs.map(k => `b${k + 1}`).join("_");
+  if (name === "b2_b5") continue; // backtest'te battı (-%14.4), devre dışı
+  const label = idxs.map(k => BASE_NAMES[k].split("·")[0]).join("+");
+  STRATEGIES.push({ name, label, members: idxs });
+}
+
+// --- DB ---
+async function ensureTables(db: D1Database) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS mb_wallet (
+    bot TEXT PRIMARY KEY, balance REAL NOT NULL
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS mb_positions (
+    bot TEXT NOT NULL, pair TEXT NOT NULL,
+    position TEXT NOT NULL DEFAULT 'flat',
+    entry_price REAL NOT NULL DEFAULT 0,
+    amount REAL NOT NULL DEFAULT 0,
+    entry_cost REAL NOT NULL DEFAULT 0,
+    last_ts INTEGER NOT NULL DEFAULT 0,
+    last_price REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (bot, pair)
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS mb_trades (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot TEXT, pair TEXT, side TEXT, price REAL, amount REAL, pnl REAL, ts INTEGER,
+    entry_price REAL NOT NULL DEFAULT 0
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS mb_equity (
+    bot TEXT NOT NULL, ts INTEGER NOT NULL, balance REAL NOT NULL,
+    PRIMARY KEY (bot, ts)
+  )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY, value TEXT NOT NULL
+  )`).run();
+  for (const s of STRATEGIES) {
+    await db.prepare("INSERT OR IGNORE INTO mb_wallet (bot, balance) VALUES (?, ?)")
+      .bind(s.name, WALLET_START).run();
+  }
+}
+
+async function getWallet(db: D1Database, bot: string): Promise<number> {
+  const r = await db.prepare("SELECT balance FROM mb_wallet WHERE bot=?").bind(bot)
+    .first<{ balance: number }>();
+  return r?.balance ?? WALLET_START;
+}
+async function setWallet(db: D1Database, bot: string, v: number) {
+  await db.prepare("INSERT INTO mb_wallet (bot, balance) VALUES (?,?) ON CONFLICT(bot) DO UPDATE SET balance=excluded.balance")
+    .bind(bot, v).run();
+}
+
+interface PosRow {
+  bot: string; pair: string; position: string;
+  entry_price: number; amount: number; entry_cost: number;
+  last_ts: number; last_price: number;
+}
+async function getPos(db: D1Database, bot: string, pair: string): Promise<PosRow> {
+  const r = await db.prepare("SELECT * FROM mb_positions WHERE bot=? AND pair=?").bind(bot, pair)
+    .first<PosRow>();
+  return r ?? { bot, pair, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: 0, last_price: 0 };
+}
+async function savePos(db: D1Database, s: PosRow) {
+  await db.prepare(`INSERT INTO mb_positions (bot, pair, position, entry_price, amount, entry_cost, last_ts, last_price)
+    VALUES (?,?,?,?,?,?,?,?)
+    ON CONFLICT(bot, pair) DO UPDATE SET position=excluded.position, entry_price=excluded.entry_price,
+    amount=excluded.amount, entry_cost=excluded.entry_cost, last_ts=excluded.last_ts, last_price=excluded.last_price`)
+    .bind(s.bot, s.pair, s.position, s.entry_price, s.amount, s.entry_cost, s.last_ts, s.last_price).run();
+}
+
+async function tg(env: BotEnv, text: string) {
+  if (!env.TG_TOKEN || !env.TG_CHAT_ID) return;
+  try {
+    await fetch(`https://api.telegram.org/bot${env.TG_TOKEN}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: env.TG_CHAT_ID, text }),
+    });
+  } catch (e) { console.error("tg fail", e); }
+}
+
+// --- indikatorler ---
+function emaArr(values: number[], period: number): number[] {
+  const k = 2 / (period + 1);
+  const out: number[] = new Array(values.length).fill(NaN);
+  if (values.length < period) return out;
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += values[i];
+  out[period - 1] = sum / period;
+  for (let i = period; i < values.length; i++) out[i] = values[i] * k + out[i - 1] * (1 - k);
+  return out;
+}
+function rsiWilder(closes: number[], period: number): number[] {
+  const n = closes.length;
+  const out: number[] = new Array(n).fill(NaN);
+  if (n <= period) return out;
+  let gain = 0, loss = 0;
+  for (let i = 1; i <= period; i++) {
+    const d = closes[i] - closes[i - 1];
+    if (d > 0) gain += d; else loss -= d;
+  }
+  let avgGain = gain / period, avgLoss = loss / period;
+  out[period] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  for (let i = period + 1; i < n; i++) {
+    const d = closes[i] - closes[i - 1];
+    avgGain = (avgGain * (period - 1) + Math.max(d, 0)) / period;
+    avgLoss = (avgLoss * (period - 1) + Math.max(-d, 0)) / period;
+    out[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  }
+  return out;
+}
+function rollingExtreme(arr: number[], len: number): number[] {
+  // out[i] = max(arr[i-len .. i-1]) — shift'li (mevcut bar haric)
+  const out: number[] = new Array(arr.length).fill(NaN);
+  for (let i = len; i < arr.length; i++) {
+    let m = -Infinity;
+    for (let j = i - len; j < i; j++) m = Math.max(m, arr[j]);
+    out[i] = m;
+  }
+  return out;
+}
+function rollingMin(arr: number[], len: number): number[] {
+  const out: number[] = new Array(arr.length).fill(NaN);
+  for (let i = len; i < arr.length; i++) {
+    let m = Infinity;
+    for (let j = i - len; j < i; j++) m = Math.min(m, arr[j]);
+    out[i] = m;
+  }
+  return out;
+}
+
+function atrWilder(candles: Candle[], period: number): number[] {
+  const n = candles.length;
+  const out: number[] = new Array(n).fill(NaN);
+  if (n <= period) return out;
+  const tr: number[] = new Array(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    const h = candles[i].h, l = candles[i].l, pc = candles[i - 1].c;
+    tr[i] = Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc));
+  }
+  let atr = 0;
+  for (let i = 1; i <= period; i++) atr += tr[i];
+  atr /= period;
+  out[period] = atr;
+  for (let i = period + 1; i < n; i++) {
+    atr = (atr * (period - 1) + tr[i]) / period;
+    out[i] = atr;
+  }
+  return out;
+}
+
+const KLINE_ENDPOINTS = [
+  "https://data-api.binance.vision/api/v3/klines",
+  "https://api.binance.com/api/v3/klines",
+  "https://api-gcp.binance.com/api/v3/klines",
+];
+
+async function fetchKlines(symbol: string): Promise<Candle[]> {
+  let lastErr: any = null;
+  for (const base of KLINE_ENDPOINTS) {
+    try {
+      const url = `${base}?symbol=${symbol}&interval=4h&limit=${KLINE_LIMIT}`;
+      const res = await fetch(url, { headers: { "User-Agent": "freqtrade-panel/1.0" } });
+      if (!res.ok) { lastErr = new Error(`binance ${res.status}`); continue; }
+      const raw = await res.json() as any[];
+      return raw.map(k => ({ t: k[0], h: parseFloat(k[2]), l: parseFloat(k[3]), c: parseFloat(k[4]) }));
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error("no endpoint");
+}
+
+function buildIndicators(candles: Candle[]): Indicators | null {
+  const closes = candles.map(c => c.c);
+  const highs = candles.map(c => c.h);
+  const lows = candles.map(c => c.l);
+  const ema20 = emaArr(closes, 20);
+  const ema50 = emaArr(closes, 50);
+  const ema200 = emaArr(closes, EMA_PERIOD);
+  const rsi = rsiWilder(closes, RSI_PERIOD);
+  const atr = atrWilder(candles, 14);
+  const dcUpper = rollingExtreme(highs, 20);
+  const dcLower = rollingMin(lows, 10);
+  const n = candles.length;
+  const i = n - 2, p = i - 1;
+  if (![ema20[i], ema20[p], ema50[i], ema200[i], ema50[p], ema200[p], rsi[i], rsi[p], atr[i], atr[p], dcUpper[i], dcLower[i]].every(isFinite)) return null;
+  return { closes, ema20, ema50, ema200, rsi, atr, dcUpper, dcLower };
+}
+
+export async function runBot(env: BotEnv): Promise<string> {
+  await ensureTables(env.DB);
+  const stake = parseFloat(env.BOT_STAKE || "50");
+  const pairs = (env.BOT_PAIRS || "BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT").split(",");
+  const log: string[] = [];
+
+  // rejim filtresi
+  let regimeOk = false;
+  try {
+    const btcCandles = await fetchKlines(REGIME_SYMBOL);
+    const btcInd = buildIndicators(btcCandles);
+    if (btcInd) {
+      const i = btcCandles.length - 2;
+      regimeOk = btcInd.closes[i] > btcInd.ema200[i];
+    }
+  } catch (e) {
+    log.push(`BTC rejim verisi alinamadi: ${e}`);
+  }
+
+  // rejim degisimi bildirimi
+  try {
+    const prev = await env.DB.prepare("SELECT value FROM settings WHERE key='regime'")
+      .first<{ value: string }>();
+    const cur = regimeOk ? "bull" : "bear";
+    if (prev?.value !== cur) {
+      await tg(env, regimeOk
+        ? `🐂 REJİM DEĞİŞTİ: BTC EMA200 üstünde — bot girişlere AÇILDI`
+        : `🐻 REJİM DEĞİŞTİ: BTC EMA200 altında — bot nakde GEÇTİ`);
+      await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('regime', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .bind(cur).run();
+    }
+  } catch (e) { log.push(`rejim kayit hatasi: ${e}`); }
+
+  // pair basina mumlari bir kez cek, tum stratejilere ver
+  const pairData = new Map<string, { candles: Candle[]; ind: Indicators; price: number; ts: number }>();
+  for (const sym of pairs) {
+    try {
+      const candles = await fetchKlines(sym);
+      const ind = buildIndicators(candles);
+      if (!ind) { log.push(`${sym}: yetersiz veri`); continue; }
+      pairData.set(sym, { candles, ind, price: ind.closes[candles.length - 2], ts: candles[candles.length - 2].t });
+    } catch (e) { log.push(`${sym}: HATA ${e}`); }
+  }
+
+  // her pair icin 5 temel sinyali BIR KEZ hesapla (CPU tasarrufu)
+  // baseSig[sym][k] = { cur, prv } — cur=son kapanmis mum, prv=bir onceki
+  const baseSig = new Map<string, { cur: { enter: boolean; exit: boolean }; prv: { enter: boolean; exit: boolean } }[]>();
+  for (const [sym, data] of pairData) {
+    const { ind, candles } = data;
+    const n = candles.length;
+    const i = n - 2, p = i - 1;
+    baseSig.set(sym, BASE.map(fn => ({
+      cur: fn(ind, i, p, regimeOk),
+      prv: fn(ind, p, p - 1, regimeOk),
+    })));
+  }
+
+  const now = Date.now();
+  for (const strat of STRATEGIES) {
+    const th = Math.floor(strat.members.length / 2) + 1;
+    for (const [sym, data] of pairData) {
+      try {
+        const { price, ts } = data;
+        // cogululuk oylamasi: uyelerin enter/exit oylarini say
+        const sigs = baseSig.get(sym)!;
+        let be = 0, ee = 0, bp = 0, ep = 0;
+        for (const m of strat.members) {
+          const s = sigs[m];
+          if (s.cur.enter) be++; if (s.cur.exit) ee++;
+          if (s.prv.enter) bp++; if (s.prv.exit) ep++;
+        }
+        const sig = { enter: be >= th && bp < th, exit: ee >= th && ep < th };
+
+        let state = await getPos(env.DB, strat.name, sym);
+        // guncel fiyat kaydet
+        if (state.last_price !== price) {
+          await savePos(env.DB, { ...state, last_price: price });
+          state.last_price = price;
+        }
+        if (state.last_ts >= ts) continue; // mum islendi
+
+        const slHit = state.position === "long" && state.entry_price > 0
+          && (state.entry_price - price) / state.entry_price >= STOPLOSS;
+
+        if (sig.enter && state.position === "flat") {
+          const bal = await getWallet(env.DB, strat.name);
+          const use = Math.min(stake, bal);
+          if (use <= 0) { log.push(`${strat.name}/${sym}: bakiye yok`); continue; }
+          const amount = (use * (1 - FEE)) / price;
+          const cost = amount * price;
+          await setWallet(env.DB, strat.name, bal - cost);
+          await savePos(env.DB, { ...state, position: "long", entry_price: price, amount, entry_cost: cost, last_ts: ts });
+          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price) VALUES (?,?,?,?,?,?,?,?)")
+            .bind(strat.name, sym, "BUY", price, amount, 0, ts, price).run();
+          await tg(env, `🟢 [${strat.label}] BUY ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} — ${strat.name} bot`);
+          log.push(`${strat.name}/${sym}: BUY @ ${price.toFixed(2)}`);
+        } else if ((sig.exit || slHit) && state.position === "long") {
+          const gross = state.amount * price;
+          const net = gross * (1 - FEE);
+          const pnl = net - state.entry_cost;
+          const bal = await getWallet(env.DB, strat.name);
+          await setWallet(env.DB, strat.name, bal + net);
+          await savePos(env.DB, { ...state, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: ts });
+          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price) VALUES (?,?,?,?,?,?,?,?)")
+            .bind(strat.name, sym, "SELL", price, state.amount, pnl, ts, state.entry_price).run();
+          const pct = ((price - state.entry_price) / state.entry_price * 100).toFixed(2);
+          const sgn = pnl >= 0 ? "+" : "";
+          let reason = "exit signal";
+          if (slHit && !sig.exit) reason = "⛔ STOPLOSS";
+          await tg(env, `${pnl >= 0 ? "🟢" : "🔴"} [${strat.label}] SELL ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} (${sgn}${pct}%) — ${reason} · PnL: ${sgn}${pnl.toFixed(2)} USDT`);
+          log.push(`${strat.name}/${sym}: SELL(${reason}) pnl=${pnl.toFixed(2)}`);
+        } else {
+          await savePos(env.DB, { ...state, last_ts: ts });
+        }
+      } catch (e) {
+        log.push(`${strat.name}/${sym}: HATA ${e}`);
+      }
+    }
+    // equity snapshot
+    const bal = await getWallet(env.DB, strat.name);
+    await env.DB.prepare("INSERT OR REPLACE INTO mb_equity (bot, ts, balance) VALUES (?,?,?)")
+      .bind(strat.name, now, bal).run();
+  }
+
+  // rejim + son calisma
+  await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('last_run', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    .bind(new Date(now).toISOString()).run();
+  return log.join(" | ") || "sinyal yok";
+}
+
+export async function botStatus(env: BotEnv) {
+  await ensureTables(env.DB);
+  const pairs = (env.BOT_PAIRS || "BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT").split(",");
+  const bots: any[] = [];
+  for (const strat of STRATEGIES) {
+    const states = await Promise.all(pairs.map(p => getPos(env.DB, strat.name, p)));
+    const trades = await env.DB.prepare("SELECT * FROM mb_trades WHERE bot=? ORDER BY ts DESC LIMIT 100").bind(strat.name).all();
+    const equity = await env.DB.prepare("SELECT ts, balance FROM mb_equity WHERE bot=? ORDER BY ts ASC LIMIT 2000").bind(strat.name).all();
+    bots.push({
+      name: strat.name,
+      label: strat.label,
+      balance: await getWallet(env.DB, strat.name),
+      pairs: states,
+      trades: trades.results,
+      equity: equity.results,
+    });
+  }
+  const lastRun = await env.DB.prepare("SELECT value FROM settings WHERE key='last_run'")
+    .first<{ value: string }>();
+  return { bots, last_run: lastRun?.value || null };
+}

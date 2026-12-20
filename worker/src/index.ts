@@ -1,6 +1,8 @@
 2.
 /// <reference types="@cloudflare/workers-types" />
-interface Env {
+import { runBot, botStatus, BotEnv } from "./bot";
+
+interface Env extends BotEnv {
   ASSETS: Fetcher;
   UPSTREAM: string;
   WEBUI_TOKEN: string;
@@ -319,6 +321,22 @@ export default {
       return j({ error: "method" }, 405);
     }
 
+    // --- Mini bot durumu (oturumlu) ---
+    if (url.pathname === "/api/bot/status") {
+      const j = (o: object, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json" } });
+      if (request.method !== "GET") return j({ error: "method" }, 405);
+      const sess = await checkSession(env, cookieToken(request));
+      if (!sess) return j({ error: "unauthorized" }, 401);
+      return j(await botStatus(env));
+    }
+    if (url.pathname === "/api/bot/run") {
+      const j = (o: object, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json" } });
+      if (request.method !== "POST") return j({ error: "method" }, 405);
+      const sess = await checkSession(env, cookieToken(request));
+      if (!sess || sess.r !== "admin") return j({ error: "admin gerekli" }, 403);
+      return j({ ok: true, log: await runBot(env) });
+    }
+
     // --- API + upstream proxy ---
     if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/ft/")) {
       const upstream = env.UPSTREAM + url.pathname + url.search;
@@ -344,5 +362,10 @@ export default {
       return new Response(resp.body, { status: resp.status, headers: h });
     }
     return resp;
+  },
+
+  // Cron: mini bot — her 15 dakikada calisir, 4h mum kapanislarinda sinyal arar
+  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runBot(env).then(log => console.log("bot:", log)).catch(e => console.error("bot fail", e)));
   },
 };

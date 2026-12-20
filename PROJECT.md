@@ -1,142 +1,103 @@
 # Freqtrade Trading Panel — Proje Dokümantasyonu
 
-> Son güncelleme: 2026-11-28
+> Son güncelleme: 2026-12-20
 > Repo: <https://github.com/cesgur2002/trade-bot>
 
 ## 1. Proje Özeti
 
-Binance borsasında **dry-run (sanal)** modda çalışan Freqtrade botu + üzerimize yazılmış özel web yönetim paneli. Panel; bot kontrolü, canlı loglar, strateji geliştirme/backtest, ayarlar ve giriş sayfası özelleştirme içerir. Uzak erişim Cloudflare Worker + Tunnel üzerinden sağlanır.
+Cloudflare Worker üzerinde çalışan **çok-stratejili sanal trading botu + web paneli**. Tüm sistem Cloudflare'de — PC kapalı olsa bile bot 7/24 çalışır. Freqtrade artık sadece backtest/araştırma aracı olarak kullanılıyor (PC'de, bot kapalı).
 
-**Güvenlik durumu:** Bot `dry_run: true` — gerçek para riski yok. Tüm credential'lar `.env` / `wrangler.toml` / D1'de tutulur, repoya girmez.
+**Güvenlik durumu:** Bot %100 sanal (virtual wallet, D1'de). Gerçek Binance emri YOK — sadece public market data. Panel şifresi D1'de, Telegram token `wrangler secret` olarak saklı.
 
-## 2. Sistem Mimarisi
+## 2. Mimari
 
 ```text
-┌─────────────┐   HTTPS    ┌──────────────────────────┐
-│   Tarayıcı  │ ────────▶  │  Cloudflare Worker       │
-│             │            │  freqtrade-panel         │
-└─────────────┘            │  - Login sayfası (D1)    │
-                           │  - Session cookie (HMAC) │
-                           │  - /api/bg arka plan     │
-                           └───────┬──────────┬───────┘
-                                   │          │
-                    statik varlıklar│          │ /api/*  → UPSTREAM
-                    (login, panel)  │          │ /ft/*   → freqtrade API
-                                   ▼          ▼
-                        ┌──────────────────────────────┐
-                        │  cloudflared tunnel          │
-                        │  → 127.0.0.1:8081 (webui)    │
-                        └──────────┬───────────────────┘
-                                   │ proxy /ft/* →
-                                   ▼
-                        ┌──────────────────────────────┐
-                        │  PC (lokal makine)           │
-                        │  ├─ freqtrade bot (8080)     │
-                        │  │   dry-run, RSIMACDStrategy│
-                        │  ├─ webui/server.py (8081)   │
-                        │  │   statik panel + config   │
-                        │  └─ user_data/               │
-                        │      config.json, stratejiler│
-                        │      data/, logs/, sqlite    │
-                        └──────────────────────────────┘
-
-D1 veritabanı (Cloudflare): freqtrade-users
-  ├─ users      → panel kullanıcıları (username, pass_sha256, role, email, timestamps)
-  ├─ settings   → key/value (bg: giriş arka planı ayarları)
-  └─ reset_codes→ (kullanılmıyor, eski akıştan)
+Tarayıcı (telefon/PC)
+      │ HTTPS
+      ▼
+Cloudflare Worker: freqtrade-panel
+  https://freqtrade-panel.cesgts2002.workers.dev
+  ├─ /login, /account          → D1 users tablosu (SHA-256)
+  ├─ /api/bot/status           → bot durumu (30 strateji)
+  ├─ /api/bot/run              → manuel tetikleme (admin)
+  ├─ /api/bg                   → giriş arka planı ayarı
+  └─ cron */15 * * * *         → runBot() otomatik
+      │
+      ├─ Binance public API (data-api.binance.vision — api.binance.com CF IP'lerini bloklar)
+      ├─ Telegram bildirimleri (@Cesgts_bot)
+      └─ D1 freqtrade-users:
+           users, settings, bot_pairs, bot_trades, bot_wallet, bot_equity   (eski tek-bot)
+           mb_wallet, mb_positions, mb_trades, mb_equity                   (yeni çok-bot)
 ```
 
-## 3. Bileşenler
+## 3. Bot Ekosistemi (worker/src/bot.ts)
 
-| Bileşen | Konum | Açıklama |
-| --- | --- | --- |
-| Freqtrade bot | `freqtrade/` + `user_data/` | Trading motoru, dry-run modu |
-| Web panel | `webui/index.html`, `webui/server.py` | Dashboard, loglar, stratejiler, ayarlar |
-| Cloudflare Worker | `worker/src/index.ts` | Auth (login, session), proxy, login sayfası üretimi |
-| Worker public | `worker/public/` | Panel statik dosyaları (index.html kopyası) |
-| D1 `freqtrade-users` | Cloudflare | Kullanıcılar + ayarlar |
-| Tunnel | `webui/cloudflared.exe` | UPSTREAM URL'sini sağlar |
+- **5 temel strateji** (hepsi 4h, Binance spot verisi):
+  - `b1` RSITrend: BTC rejim (close>EMA200) + pair close>EMA200 + RSI14 50 cross
+  - `b2` EMA50x200 cross
+  - `b3` Donchian breakout (20 high / 10 low)
+  - `b4` Keltner ATR breakout (EMA20 + 2×ATR14)
+  - `b5` Ensemble: b1+b2+b3'ün 2/3 oylaması
+- **26 kombinasyon botu**: tüm alt-kümeler (2'li..5'li), çoğunluk oylaması. `b2_b5` backtest'te battı → devre dışı.
+- **Toplam: 30 bot** × $1,000 sanal cüzdan = $30,000 sanal
+- Ortak kurallar: $50/trade, -%10 stoploss, %0.1 fee, 10 pair (BTC ETH SOL BNB XRP ADA AVAX LINK DOT LTC)
+- Rejim filtresi: BTC EMA200 altındayken b1/b5 giriş yapmaz; rejim değişiminde Telegram bildirimi
 
-## 4. Portlar ve Endpoint'ler
+## 4. Erişim Bilgileri
 
-- `8080` → Freqtrade REST API (`/api/v1/*`)
-- `8081` → webui/server.py (`/api/*` config/strateji endpoint'leri)
-- Worker: `/` panel, `/login`, `/api/auth/*`, `/api/bg`, `/api/*`→upstream, `/ft/*`→freqtrade
+- **Panel:** https://freqtrade-panel.cesgts2002.workers.dev
+- **Kullanıcı:** `admincesur` (şifre D1'de / `.env`'de yedek — kullanıcı değişebilir `/account`)
+- **Telegram bot:** @Cesgts_bot → chat_id `7548804914`
+- **Cloudflare:** hesap `cesgts2002`, worker `freqtrade-panel`, D1 `freqtrade-users` (id `778b7660-...`)
+- **GitHub:** `git@github.com:cesgur2002/trade-bot.git` (SSH deploy key)
 
-## 5. Mevcut Durum
-
-- [x] Bot çalışıyor (dry-run, RSIMACDStrategy, 4 pair: BTC/ETH/SOL/BNB)
-- [x] Panel canlı: <https://freqtrade-panel.cesgts2002.workers.dev>
-- [x] Login: `admincesur` (D1, admin rolü)
-- [x] Canlı loglar, force-exit, start/stop, config kaydetme
-- [x] Strateji listeleme/düzenleme/oluşturma + gerçek backtest
-- [x] Giriş arka planı ayarları (D1 `settings` tablosu)
-- [x] GitHub'a push: `cesgur2002/trade-bot` (SSH deploy key)
-- [x] 6 aylık historical data indirildi (5m, 4 pair)
-
-## 6. Strateji Performansı (6 ay backtest, piyasa -%20)
-
-| Strateji | İşlem | Kâr | Drawdown |
-| --- | --- | --- | --- |
-| SampleStrategy | 184 | -30.9% | 34% |
-| RSIMACD (filtresiz) | 1147 | -55.2% | 55% |
-| **RSIMACDStrategy (aktif)** | 23 | **-1.06%** | 1.9% |
-
-Aktif strateji: RSI<30 dip + RSI toparlanması + fiyat>EMA200 filtresi. Ayı piyasasında az işlem, düşük zarar.
-
-## 7. Yapılacaklar / Yol Haritası
-
-### Yüksek öncelik
-- [ ] **Hyperopt çalıştır** — RSIMACDStrategy parametrelerini (rsi_entry, rsi_exit, ema_trend) 6 aylık veriyle optimize et
-- [ ] **Daha fazla pair / veri** — hacimli pair'ler ekle, 1h timeframe varyantı dene
-- [ ] **AI optimizasyon** — `/api/ai/optimize` endpoint'i placeholder; gerçek provider (OpenAI/Anthropic) key ile bağla
-- [ ] **Strateji versiyonlama** — her strateji için backtest sonuçlarını D1'e kaydet, "son performans" kolonu gerçek veri göstersin
-
-### Orta öncelik
-- [ ] **Çoklu kullanıcı / roller** — `viewer` rolü (salt-okunur panel), rol bazlı endpoint kısıtları
-- [ ] **Şifre hash güçlendirme** — SHA-256 → bcrypt/salted (Workers'ta WebCrypto PBKDF2 kullanılabilir)
-- [ ] **Bildirimler** — trade açılış/kapanışında Telegram/Discord webhook
-- [ ] **Upstream sağlamlığı** — PC kapalıyken panelde "bot offline" banner'ı
-- [ ] **Backtest geçmişi** — sonuçları kaydet, stratejiler arası karşılaştırma grafiği
-
-### Düşük öncelik / İyileştirme
-- [ ] Dashboard'daki demo trade fallback'lerini kaldır (API kapalıyken sahte veri gösteriyor)
-- [ ] `/account` sayfasını kaldır veya genişlet (şu an şifre değiştirme çalışıyor)
-- [ ] `reset_codes` tablosunu temizle (kullanılmıyor)
-- [ ] CI: GitHub Actions ile `wrangler deploy` + test
-- [ ] Monitoring: bot uptime alarmı (UptimeRobot vb.)
-
-## 8. Bilinen Sorunlar / Riskler
-
-| Konu | Durum |
-| --- | --- |
-| PC kapalıysa panel verisiz | Tunnel+bot lokal çalışıyor; Workers sadece frontend |
-| Sunucu saati Binance'tan ~10sn geride | Loglarda görüldü, sinyal zamanlamasını etkileyebilir |
-| `.env` içinde açık credential'lar | Cloudflare token + GitHub PAT sohbete yapıştırıldı → **rotate edilmeli** |
-| Repo public | Secret yok ama kod görünür; private önerilir |
-| Kâr garantisi yok | Dry-run'da bile strateji zarar edebilir; gerçek para öncesi uzun forward-test şart |
-
-## 9. Hızlı Komutlar
+## 5. Komutlar
 
 ```bash
-# Bot başlat
-time .venv/Scripts/freqtrade.exe trade --userdir user_data -c user_data/config.json --strategy RSIMACDStrategy
+# Worker deploy (worker/ içinden)
+npx wrangler deploy
 
-# Backtest
-.venv/Scripts/python.exe -m freqtrade backtesting -c user_data/config.json -s RSIMACDStrategy --timerange 20260522-20261121
+# Manuel bot tetikleme (admin session gerekir)
+curl -c cj.txt -X POST https://freqtrade-panel.cesgts2002.workers.dev/api/auth/login \
+  -H "Content-Type: application/json" -d '{"username":"admincesur","password":"..."}'
+curl -b cj.txt -X POST https://freqtrade-panel.cesgts2002.workers.dev/api/bot/run
 
-# WebUI
-.venv/Scripts/python.exe webui/server.py   # 127.0.0.1:8081
+# Bot durumu
+curl -b cj.txt https://freqtrade-panel.cesgts2002.workers.dev/api/bot/status
 
-# Tunnel
-webui/cloudflared.exe tunnel --url http://127.0.0.1:8081 --no-autoupdate
+# Backtest (freqtrade, 10 pair config)
+.venv/Scripts/freqtrade.exe backtesting --strategy <Strat> --timerange 20240101-20261201 -c user_data/config_bt.json --fee 0.001
 
-# Worker deploy
-cd worker && npx wrangler deploy
-
-# D1 komut
-cd worker && npx wrangler d1 execute freqtrade-users --remote --command "..."
-
-# Git
-cd .. && git push origin main
+# 26 combo dosyasını yeniden üret
+gen_combos.py   # → user_data/strategies/Combo_*.py
 ```
+
+## 6. Backtest Sonuçları (10 pair, 2024-03→2026-12, fee %0.1)
+
+| Strateji | Getiri | Not |
+|---|---|---|
+| rsitrend (b1) | +%20.6 | Tek şampiyon, DD %7.1 |
+| keltner (b4) | +%16.3 | Win%35.5 |
+| Combo b1+b4 | +%11.95 | Win%56, DD %0.79 — en iyi risk/ getiri |
+| Combo b3+b4 | +%11.81 | |
+| Combo b2+b5 | -%14.38 | ❌ devre dışı |
+| EnsembleStrategy | +%8.3 | 96 işlem, DD %3.25 |
+
+Rejim notu: kârların çoğu 2024 boğasından; ayı/yatay dönemde ~%0 (bekleme doğru davranış).
+
+## 7. Kritik Dosyalar
+
+- `worker/src/bot.ts` — tüm bot mantığı (strateji tanımları + DB + Telegram)
+- `worker/src/index.ts` — auth, proxy, endpoint'ler
+- `worker/wrangler.toml` — config (TG_TOKEN/TG_CHAT_ID secret'ta, vars'ta YOK)
+- `webui/index.html` → `worker/public/index.html` kopyası (ikisini de güncelle!)
+- `user_data/config_bt.json` — 10 pair'li backtest config'i
+- `user_data/data/binance/` — 4h/1h/5m feather verileri (2024-01→2026-11)
+
+## 8. Bilinen Notlar
+
+- `data-api.binance.vision` mirror kullanılıyor — `api.binance.com` Cloudflare IP'lerini 403 ile blokluyor
+- Worker cron `*/15dk` — `last_run` D1 `settings` tablosunda, panelde görünür
+- Freqtrade PC botu KAPALI — sadece backtest için kullanılıyor
+- `start_all.ps1` eski freqtrade+tunnel kurulumunu başlatır (artık gerekli değil)
+- Eski tek-bot tabloları (bot_pairs vb.) duruyor ama kullanılmıyor; yenileri `mb_*`

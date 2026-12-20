@@ -1,0 +1,36 @@
+{
+  "strategy_name": "TrendFollowStrategy",
+  "params": {
+    "roi": {
+      "0": 0.08,
+      "60": 0.04,
+      "120": 0.02,
+      "240": 0.01
+    },
+    "stoploss": {
+      "stoploss": -0.06
+    },
+    "trailing": {
+      "trailing_stop": true,
+      "trailing_stop_positive": 0.015,
+      "trailing_stop_positive_offset": 0.03,
+      "trailing_only_offset_is_reached": true
+    },
+    "max_open_trades": {
+      "max_open_trades": 3
+    },
+    "buy": {
+      "breakout_period": 58,
+      "ema_fast": 41,
+      "ema_slow": 95,
+      "rsi_max": 65,
+      "rsi_min": 59,
+      "vol_mult": 2.1544936267842
+    },
+    "sell": {
+      "exit_ema": 60
+    }
+  },
+  "ft_stratparam_v": 1,
+  "export_time": "2026-12-16 19:43:18.784805+00:00"
+}

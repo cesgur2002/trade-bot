@@ -8,7 +8,14 @@ binding = "ASSETS"
 run_worker_first = true
 
 [vars]
-UPSTREAM = "https://dialogue-entities-sharing-offer.trycloudflare.com"
+UPSTREAM = "https://crystal-drug-explaining-lib.trycloudflare.com"
+BOT_PAIRS = "BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,XRPUSDT,ADAUSDT,AVAXUSDT,LINKUSDT,DOTUSDT,LTCUSDT"
+BOT_STAKE = "50"
+BOT_WALLET = "1000"
+# TG_TOKEN ve TG_CHAT_ID wrangler secret olarak tanimli (gorunmez)
+
+[triggers]
+crons = ["*/15 * * * *"]
 # USERS_JSON ornegi: {"admin":{"pass_sha256":"<sha256 hex>","role":"admin"}}
 USERS_JSON = "{}"
 # SESSION_SECRET wrangler secret ile ayarlanir: npx wrangler secret put SESSION_SECRET

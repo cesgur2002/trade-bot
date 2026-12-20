@@ -8,7 +8,7 @@ Type=simple
 User=root
 WorkingDirectory=/opt/freqtrade-develop
 EnvironmentFile=-/opt/freqtrade-develop/.env
-ExecStart=/opt/freqtrade-develop/.venv/bin/freqtrade trade --userdir user_data -c user_data/config.json --strategy SampleStrategy
+ExecStart=/opt/freqtrade-develop/.venv/bin/freqtrade trade --userdir user_data -c user_data/config.json
 Restart=always
 RestartSec=10
 

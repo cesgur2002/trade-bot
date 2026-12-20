@@ -6,9 +6,9 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-WorkingDirectory=/opt/freqtrade-develop/webui
+WorkingDirectory=/opt/freqtrade-develop
 EnvironmentFile=-/opt/freqtrade-develop/.env
-ExecStart=/usr/bin/python3 server.py
+ExecStart=/opt/freqtrade-develop/.venv/bin/python webui/server.py
 Restart=always
 RestartSec=10
 
