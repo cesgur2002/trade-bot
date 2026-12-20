@@ -1545,7 +1545,8 @@ async function refreshCloudBot() {
       const side = p.position === 'short' ? 'S' : 'L';
       return `${side} ${p.pair.replace('USDT', '/USDT')} <span style="color:${col}">${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</span>`;
     }).join(' · ') + (open.length > 6 ? ` · +${open.length - 6}` : '') : 'flat';
-    set('cbPositions', posTxt);
+    const posEl = document.getElementById('cbPositions');
+    if (posEl) posEl.innerHTML = posTxt; // innerHTML: renkli span'ler icin
     // rejim + drawdown gostergesi
     const regEl = document.getElementById('cbRegime');
     if (regEl) {
