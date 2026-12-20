@@ -1535,12 +1535,18 @@ async function refreshCloudBot() {
     }
     const tradesEl = document.getElementById('cbTrades');
     if (tradesEl) {
-      const allTrades = bots.flatMap(b => (b.trades || []).slice(0, 4).map(t => ({ ...t, bot: b.name })));
+      const allTrades = bots.flatMap(b => (b.trades || []).map(t => ({ ...t, bot: b.name })));
       allTrades.sort((a, b2) => b2.ts - a.ts);
-      const ts = allTrades.slice(0, 5);
+      const ts = allTrades.slice(0, 30);
       const labelOf = n => { const b = bots.find(x => x.name === n); return b ? botLabel(b) : n; };
+      const sideIcon = t => t.side === 'BUY' ? '🟢' : t.side === 'SHORT' ? '🔻' : (t.pnl || 0) >= 0 ? '🟢' : '🔴';
       tradesEl.innerHTML = ts.length
-        ? ts.map(t => `<div>${t.side === 'BUY' ? '🟢' : '🔴'} [${labelOf(t.bot)}] ${t.pair.replace('USDT', '/USDT')} @ ${Number(t.price).toFixed(2)} <span style="opacity:.6">${t.pnl ? (t.pnl >= 0 ? '+' : '') + Number(t.pnl).toFixed(2) + ' USDT' : ''}</span></div>`).join('')
+        ? `<div style="max-height:180px;overflow-y:auto">` + ts.map(t => {
+            const when = new Date(t.ts).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+            const pnlTxt = t.pnl ? ` <span style="color:${t.pnl >= 0 ? '#00d68f' : '#ff5c6c'}">${t.pnl >= 0 ? '+' : ''}${Number(t.pnl).toFixed(2)}</span>` : '';
+            const reg = t.regime ? ` <span style="opacity:.45">[${t.regime}]</span>` : '';
+            return `<div style="padding:2px 0;border-bottom:1px solid #1a2030">${sideIcon(t)} <span style="opacity:.55">${when}</span> [${labelOf(t.bot)}] ${t.side} ${t.pair.replace('USDT', '/USDT')} @ ${Number(t.price).toFixed(4)}${pnlTxt}${reg}</div>`;
+          }).join('') + `</div>`
         : `${bots.length} bot aktif — sinyal bekleniyor`;
     }
 
