@@ -277,6 +277,20 @@
   .cb-kv .kv-row .k{font-size:10px;letter-spacing:.06em;text-transform:uppercase}
   .cb-bottom{display:grid;grid-template-columns:2fr 1fr;gap:0 16px;padding:0 16px 14px}
   .cb-bottom>div{min-width:0;padding-bottom:8px}
+  .cb-head{display:flex;align-items:flex-end;gap:26px;padding:2px 16px 14px;flex-wrap:wrap}
+  .cb-select{background:#0d1117;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;padding:8px 10px;min-width:210px}
+  .cb-metric .lbl{font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);margin-bottom:4px}
+  .cb-metric .val{font-family:var(--mono);font-size:13px;font-weight:600;color:var(--text)}
+  .cb-metric .val.big{font-size:18px}
+  .cb-posrow{display:flex;align-items:flex-start;gap:12px;padding:0 16px 12px;font-size:12px}
+  .cb-posrow .pl{font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);padding-top:5px;white-space:nowrap}
+  .cb-trades{padding:0 16px 12px;font-size:11.5px;color:var(--text-2)}
+  .pill{display:inline-flex;align-items:center;font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;padding:4px 10px;border-radius:20px;border:1px solid var(--border);color:var(--text-2)}
+  .pill.bull{color:#00d68f;border-color:rgba(0,214,143,.35);background:rgba(0,214,143,.08)}
+  .pill.bear{color:#ff5c6c;border-color:rgba(255,92,108,.35);background:rgba(255,92,108,.08)}
+  .pill.ok{color:#00d68f;border-color:rgba(0,214,143,.35);background:rgba(0,214,143,.08)}
+  .pill.halt{color:#ff5c6c;border-color:rgba(255,92,108,.35);background:rgba(255,92,108,.08)}
+  .pill.idle{color:var(--text-3)}
 
   /* Activity log */
   .log{padding:8px 16px 12px;font-size:11.5px}
@@ -651,21 +665,21 @@
           <div class="panel-head">
             <h2>Cloud Bot</h2>
             <span class="meta">worker · 7/24</span>
+            <div class="actions">
+              <span class="pill idle" id="cbRegime">—</span>
+              <span class="pill idle" id="cbDD">—</span>
+            </div>
           </div>
-          <div class="set-field" style="margin:10px 16px 0">
-            <select id="botSelect" style="width:100%;font-size:12px"></select>
+          <div class="cb-head">
+            <select id="botSelect" class="cb-select"></select>
+            <div class="cb-metric"><div class="lbl">Balance</div><div class="val big" id="cbBalance">—</div></div>
+            <div class="cb-metric"><div class="lbl">Strategy</div><div class="val" id="cbStrategy">—</div></div>
+            <div class="cb-metric"><div class="lbl">Pairs</div><div class="val">20</div></div>
+            <div class="cb-metric"><div class="lbl">Last run</div><div class="val" id="cbLastRun">—</div></div>
+            <div class="cb-metric"><div class="lbl">Stop-loss</div><div class="val">-10%</div></div>
           </div>
-          <div class="cb-kv">
-            <div class="kv-row"><span class="k">Balance</span><span class="v" id="cbBalance">—</span></div>
-            <div class="kv-row"><span class="k">Positions</span><span class="v" id="cbPositions">—</span></div>
-            <div class="kv-row"><span class="k">Strategy</span><span class="v dim" id="cbStrategy">—</span></div>
-            <div class="kv-row"><span class="k">Pairs</span><span class="v dim">BTC ETH SOL BNB +6</span></div>
-            <div class="kv-row"><span class="k">Last run</span><span class="v dim" id="cbLastRun">—</span></div>
-            <div class="kv-row"><span class="k">Regime</span><span class="v" id="cbRegime">—</span></div>
-            <div class="kv-row"><span class="k">DD guard</span><span class="v" id="cbDD">—</span></div>
-            <div class="kv-row"><span class="k">Stop-loss</span><span class="v dim">-10%</span></div>
-          </div>
-          <div id="cbTrades" style="padding:0 16px 12px;font-family:var(--mono);font-size:11px;color:var(--text-3)"></div>
+          <div class="cb-posrow"><span class="pl">Open positions</span><span id="cbPositions">—</span></div>
+          <div id="cbTrades" class="cb-trades"></div>
           <div class="cb-bottom">
             <div id="cbBoard"></div>
             <div id="cbPairPnl"></div>
@@ -1559,16 +1573,17 @@ async function refreshCloudBot() {
     }).join('') + (open.length > 8 ? `<span style="opacity:.5;font-size:11px">+${open.length - 8} daha</span>` : '') : 'flat';
     const posEl = document.getElementById('cbPositions');
     if (posEl) posEl.innerHTML = posTxt; // innerHTML: renkli span'ler icin
-    // rejim + drawdown gostergesi
+    // rejim + drawdown gostergesi (baslikta pill olarak)
     const regEl = document.getElementById('cbRegime');
     if (regEl) {
-      regEl.textContent = d.regime === 'bull' ? '🐂 BOĞA' : d.regime === 'bear' ? '🐻 AYI' : '—';
-      regEl.style.color = d.regime === 'bull' ? '#00d68f' : d.regime === 'bear' ? '#ff5c6c' : '';
+      const r = d.regime;
+      regEl.textContent = r === 'bull' ? 'Bullish' : r === 'bear' ? 'Bearish' : '—';
+      regEl.className = 'pill ' + (r === 'bull' ? 'bull' : r === 'bear' ? 'bear' : 'idle');
     }
     const ddEl = document.getElementById('cbDD');
     if (ddEl) {
-      ddEl.textContent = d.dd_halt ? '🛑 AKTİF' : '✅ normal';
-      ddEl.style.color = d.dd_halt ? '#ff5c6c' : '#00d68f';
+      ddEl.textContent = d.dd_halt ? 'Halted' : 'Protected';
+      ddEl.className = 'pill ' + (d.dd_halt ? 'halt' : 'ok');
     }
     if (d.last_run) {
       const lr = new Date(d.last_run);
