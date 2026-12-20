@@ -464,7 +464,8 @@ export async function botStatus(env: BotEnv) {
   for (const strat of STRATEGIES) {
     const states = await Promise.all(pairs.map(p => getPos(env.DB, strat.name, p)));
     const trades = await env.DB.prepare("SELECT * FROM mb_trades WHERE bot=? ORDER BY ts DESC LIMIT 100").bind(strat.name).all();
-    const equity = await env.DB.prepare("SELECT ts, balance FROM mb_equity WHERE bot=? ORDER BY ts ASC LIMIT 2000").bind(strat.name).all();
+    const equity = await env.DB.prepare("SELECT ts, balance FROM mb_equity WHERE bot=? ORDER BY ts DESC LIMIT 2000").bind(strat.name).all();
+    equity.results.reverse(); // eskiden->yeni sira (DESC limit yeni kayitlari korur)
     bots.push({
       name: strat.name,
       label: strat.label,
