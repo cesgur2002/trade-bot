@@ -1,0 +1,29 @@
+{
+  "strategy_name": "RSITrendRegimeStrategy",
+  "params": {
+    "roi": {
+      "0": 100.0
+    },
+    "stoploss": {
+      "stoploss": -0.1
+    },
+    "trailing": {
+      "trailing_stop": false,
+      "trailing_stop_positive": null,
+      "trailing_stop_positive_offset": 0.0,
+      "trailing_only_offset_is_reached": false
+    },
+    "max_open_trades": {
+      "max_open_trades": 5
+    },
+    "buy": {
+      "btc_ema": 335,
+      "ema_trend": 289,
+      "rsi_entry": 51,
+      "rsi_exit": 50,
+      "rsi_len": 21
+    }
+  },
+  "ft_stratparam_v": 1,
+  "export_time": "2026-12-20 14:03:59.517098+00:00"
+}
