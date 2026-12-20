@@ -1284,11 +1284,16 @@ function drawChart() {
   }));
   chartHit = pts;
 
+  // renk: son deger ilk degerden yukaridaysa yesil, asagidaysa kirmizi
+  const up = equityData[equityData.length - 1] >= equityData[0];
+  const lineCol = up ? '#00d68f' : '#ff4d6d';
+  const fillCol = up ? '0,214,143' : '255,77,109';
+
   // Gradient fill
   const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + ch);
-  grad.addColorStop(0, 'rgba(0,214,143,0.20)');
-  grad.addColorStop(0.7, 'rgba(0,214,143,0.04)');
-  grad.addColorStop(1, 'rgba(0,214,143,0)');
+  grad.addColorStop(0, `rgba(${fillCol},0.20)`);
+  grad.addColorStop(0.7, `rgba(${fillCol},0.04)`);
+  grad.addColorStop(1, `rgba(${fillCol},0)`);
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.moveTo(pts[0].x, pad.top + ch);
@@ -1298,7 +1303,7 @@ function drawChart() {
   ctx.fill();
 
   // Line
-  ctx.strokeStyle = '#00d68f';
+  ctx.strokeStyle = lineCol;
   ctx.lineWidth = 1.8;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
@@ -1308,7 +1313,7 @@ function drawChart() {
 
   // Final point marker
   const last = pts[pts.length - 1];
-  ctx.fillStyle = '#00d68f';
+  ctx.fillStyle = lineCol;
   ctx.beginPath();
   ctx.arc(last.x, last.y, 3.5, 0, Math.PI * 2);
   ctx.fill();
