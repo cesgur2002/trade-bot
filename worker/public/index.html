@@ -272,6 +272,11 @@
   .kv-row .v.amber{color:var(--amber)}
   .kv-row .v.dim{color:var(--text-2)}
   .kv-row .v.neg{color:var(--red)}
+  .cb-kv{display:flex;flex-wrap:wrap;padding:6px 16px 14px}
+  .cb-kv .kv-row{flex:1 1 170px;border-bottom:none;padding:7px 10px;background:#12161f;border-radius:8px;margin:3px}
+  .cb-kv .kv-row .k{font-size:10px;letter-spacing:.06em;text-transform:uppercase}
+  .cb-bottom{display:grid;grid-template-columns:2fr 1fr;gap:0 16px;padding:0 16px 14px}
+  .cb-bottom>div{min-width:0;padding-bottom:8px}
 
   /* Activity log */
   .log{padding:8px 16px 12px;font-size:11.5px}
@@ -629,29 +634,6 @@
 
             <div class="panel">
               <div class="panel-head">
-                <h2>Cloud Bot</h2>
-                <span class="meta">worker · 7/24</span>
-              </div>
-              <div class="set-field" style="margin:10px 16px 0">
-                <select id="botSelect" style="width:100%;font-size:12px"></select>
-              </div>
-              <div class="kv">
-                <div class="kv-row"><span class="k">Balance</span><span class="v" id="cbBalance">—</span></div>
-                <div class="kv-row"><span class="k">Positions</span><span class="v" id="cbPositions">—</span></div>
-                <div class="kv-row"><span class="k">Strategy</span><span class="v dim" id="cbStrategy">—</span></div>
-                <div class="kv-row"><span class="k">Pairs</span><span class="v dim">BTC ETH SOL BNB +6</span></div>
-                <div class="kv-row"><span class="k">Last run</span><span class="v dim" id="cbLastRun">—</span></div>
-                <div class="kv-row"><span class="k">Regime</span><span class="v" id="cbRegime">—</span></div>
-                <div class="kv-row"><span class="k">DD guard</span><span class="v" id="cbDD">—</span></div>
-                <div class="kv-row"><span class="k">Stop-loss</span><span class="v dim">-10%</span></div>
-              </div>
-              <div id="cbTrades" style="padding:0 16px 12px;font-family:var(--mono);font-size:11px;color:var(--text-3)"></div>
-              <div id="cbBoard" style="padding:0 16px 14px"></div>
-              <div id="cbPairPnl" style="padding:0 16px 14px"></div>
-            </div>
-
-            <div class="panel">
-              <div class="panel-head">
                 <h2>Activity</h2>
                 <span class="meta">live</span>
               </div>
@@ -662,6 +644,31 @@
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Cloud Bot</h2>
+            <span class="meta">worker · 7/24</span>
+          </div>
+          <div class="set-field" style="margin:10px 16px 0">
+            <select id="botSelect" style="width:100%;font-size:12px"></select>
+          </div>
+          <div class="cb-kv">
+            <div class="kv-row"><span class="k">Balance</span><span class="v" id="cbBalance">—</span></div>
+            <div class="kv-row"><span class="k">Positions</span><span class="v" id="cbPositions">—</span></div>
+            <div class="kv-row"><span class="k">Strategy</span><span class="v dim" id="cbStrategy">—</span></div>
+            <div class="kv-row"><span class="k">Pairs</span><span class="v dim">BTC ETH SOL BNB +6</span></div>
+            <div class="kv-row"><span class="k">Last run</span><span class="v dim" id="cbLastRun">—</span></div>
+            <div class="kv-row"><span class="k">Regime</span><span class="v" id="cbRegime">—</span></div>
+            <div class="kv-row"><span class="k">DD guard</span><span class="v" id="cbDD">—</span></div>
+            <div class="kv-row"><span class="k">Stop-loss</span><span class="v dim">-10%</span></div>
+          </div>
+          <div id="cbTrades" style="padding:0 16px 12px;font-family:var(--mono);font-size:11px;color:var(--text-3)"></div>
+          <div class="cb-bottom">
+            <div id="cbBoard"></div>
+            <div id="cbPairPnl"></div>
           </div>
         </div>
 
