@@ -774,5 +774,8 @@ export async function botStatus(env: BotEnv) {
   const pairPnl = await env.DB.prepare(
     "SELECT pair, SUM(pnl) AS pnl, COUNT(*) AS n FROM mb_trades WHERE pnl != 0 GROUP BY pair ORDER BY pnl DESC"
   ).all();
-  return { bots, last_run: lastRun?.value || null, pair_pnl: pairPnl.results };
+  const regime = await env.DB.prepare("SELECT value FROM settings WHERE key='regime'").first<{ value: string }>();
+  const dd = await env.DB.prepare("SELECT value FROM settings WHERE key='dd_halt'").first<{ value: string }>();
+  return { bots, last_run: lastRun?.value || null, pair_pnl: pairPnl.results,
+    regime: regime?.value || null, dd_halt: dd?.value === "1" };
 }

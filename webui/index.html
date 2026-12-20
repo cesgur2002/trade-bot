@@ -641,10 +641,13 @@
                 <div class="kv-row"><span class="k">Strategy</span><span class="v dim" id="cbStrategy">—</span></div>
                 <div class="kv-row"><span class="k">Pairs</span><span class="v dim">BTC ETH SOL BNB +6</span></div>
                 <div class="kv-row"><span class="k">Last run</span><span class="v dim" id="cbLastRun">—</span></div>
+                <div class="kv-row"><span class="k">Regime</span><span class="v" id="cbRegime">—</span></div>
+                <div class="kv-row"><span class="k">DD guard</span><span class="v" id="cbDD">—</span></div>
                 <div class="kv-row"><span class="k">Stop-loss</span><span class="v dim">-10%</span></div>
               </div>
               <div id="cbTrades" style="padding:0 16px 12px;font-family:var(--mono);font-size:11px;color:var(--text-3)"></div>
               <div id="cbBoard" style="padding:0 16px 14px"></div>
+              <div id="cbPairPnl" style="padding:0 16px 14px"></div>
             </div>
 
             <div class="panel">
@@ -1505,9 +1508,11 @@ async function refreshCloudBot() {
         ? `win rate <b style="color:var(--text);font-weight:600">${wr}%</b> · ${allSells.length} closed · ${bots.length} bots`
         : `${bots.length} bots · no closed trades yet`;
     }
-    const open = bots.flatMap(b => (b.pairs || []).filter(p => p.position === 'long')
+    const open = bots.flatMap(b => (b.pairs || []).filter(p => p.position !== 'flat')
       .map(p => ({ ...p, bot: b.name })));
-    const openPnl = open.reduce((s, p) => s + ((p.last_price || p.entry_price) - p.entry_price) * p.amount, 0);
+    const openPnl = open.reduce((s, p) => s + (p.position === 'short'
+      ? (p.entry_price - (p.last_price || p.entry_price)) * p.amount
+      : ((p.last_price || p.entry_price) - p.entry_price) * p.amount), 0);
     const op = document.getElementById('openPnl');
     if (op) {
       op.textContent = (openPnl >= 0 ? '+' : '-') + '$' + fmt(Math.abs(openPnl));
@@ -1530,7 +1535,28 @@ async function refreshCloudBot() {
     set('cbStrategy', selectedCloudBot
       ? (bots[0] ? botLabel(bots[0]) : selectedCloudBot)
       : `${cloudBotsAll.length} strateji · combo`);
-    set('cbPositions', open.length ? open.map(p => p.pair.replace('USDT', '/USDT')).join(', ') : 'flat');
+    // pozisyonlar: pair + canli pnl% (long ve short)
+    const posTxt = open.length ? open.slice(0, 6).map(p => {
+      const lp = p.last_price || p.entry_price;
+      const pct = p.entry_price ? (p.position === 'short'
+        ? (p.entry_price - lp) / p.entry_price * 100
+        : (lp - p.entry_price) / p.entry_price * 100) : 0;
+      const col = pct >= 0 ? '#00d68f' : '#ff5c6c';
+      const side = p.position === 'short' ? 'S' : 'L';
+      return `${side} ${p.pair.replace('USDT', '/USDT')} <span style="color:${col}">${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</span>`;
+    }).join(' · ') + (open.length > 6 ? ` · +${open.length - 6}` : '') : 'flat';
+    set('cbPositions', posTxt);
+    // rejim + drawdown gostergesi
+    const regEl = document.getElementById('cbRegime');
+    if (regEl) {
+      regEl.textContent = d.regime === 'bull' ? '🐂 BOĞA' : d.regime === 'bear' ? '🐻 AYI' : '—';
+      regEl.style.color = d.regime === 'bull' ? '#00d68f' : d.regime === 'bear' ? '#ff5c6c' : '';
+    }
+    const ddEl = document.getElementById('cbDD');
+    if (ddEl) {
+      ddEl.textContent = d.dd_halt ? '🛑 AKTİF' : '✅ normal';
+      ddEl.style.color = d.dd_halt ? '#ff5c6c' : '#00d68f';
+    }
     if (d.last_run) {
       const lr = new Date(d.last_run);
       set('cbLastRun', lr.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }));
@@ -1576,6 +1602,22 @@ async function refreshCloudBot() {
         (ranked.length > 10 ? `<div style="font-size:10px;color:var(--text-3);margin-top:4px">+${ranked.length - 10} bot daha</div>` : '');
     } else if (boardEl && selectedCloudBot) {
       boardEl.innerHTML = '';
+    }
+
+    // --- pair performans tablosu: hangi pair'ler kazandiriyor ---
+    const ppEl = document.getElementById('cbPairPnl');
+    if (ppEl) {
+      const pp = (d.pair_pnl || []).filter(r => r.pnl !== 0).slice(0, 8);
+      ppEl.innerHTML = pp.length
+        ? `<div style="font-size:10px;letter-spacing:.08em;color:var(--text-3);margin-bottom:6px">PAIR PERFORMANS</div>` +
+          pp.map(r => {
+            const col = r.pnl >= 0 ? '#00d68f' : '#ff5c6c';
+            return `<div style="display:flex;justify-content:space-between;font-size:11px;padding:2px 0">
+              <span>${r.pair.replace('USDT', '/USDT')} <span style="opacity:.5">×${r.n}</span></span>
+              <span style="color:${col};font-weight:600">${r.pnl >= 0 ? '+' : ''}${Number(r.pnl).toFixed(2)}</span>
+            </div>`;
+          }).join('')
+        : '';
     }
   } catch (e) { /* worker bot yoksa sessiz */ }
 }
