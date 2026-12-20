@@ -164,6 +164,7 @@ async function ensureTables(db: D1Database) {
     bot TEXT, pair TEXT, side TEXT, price REAL, amount REAL, pnl REAL, ts INTEGER,
     entry_price REAL NOT NULL DEFAULT 0
   )`).run();
+  try { await db.prepare("ALTER TABLE mb_trades ADD COLUMN regime TEXT NOT NULL DEFAULT ''").run(); } catch {}
   await db.prepare(`CREATE TABLE IF NOT EXISTS mb_equity (
     bot TEXT NOT NULL, ts INTEGER NOT NULL, balance REAL NOT NULL,
     PRIMARY KEY (bot, ts)
@@ -395,6 +396,7 @@ export async function runBot(env: BotEnv): Promise<string> {
         .bind(cur).run();
     }
   } catch (e) { log.push(`rejim kayit hatasi: ${e}`); }
+  const regimeTag = regimeOk ? "bull" : "bear";
 
   // pair basina mumlari bir kez cek — Cache API ile 4h mum basina 1 fetch
   // (onceki: her 15dk'da 20 fetch = rate limit. simdi: mum basina 1 fetch)
@@ -463,6 +465,31 @@ export async function runBot(env: BotEnv): Promise<string> {
       openCount.set(r.bot, (openCount.get(r.bot) ?? 0) + 1);
   }
 
+  // --- portfoy drawdown korumasi: equity zirvenin %15 altina inerse long/grid girisleri durur ---
+  // (short'lar serbest — zaten dususe karsi koruma gorevi goruyor)
+  let ddHalt = false;
+  try {
+    let eq = 0;
+    for (const v of walMap.values()) eq += v;
+    for (const r of posMap.values()) if (r.position === "long" && r.last_price > 0) eq += r.amount * r.last_price;
+    const pk = await env.DB.prepare("SELECT value FROM settings WHERE key='peak_eq'").first<{ value: string }>();
+    const peak = Math.max(parseFloat(pk?.value || "0"), eq);
+    await env.DB.prepare("INSERT INTO settings (key,value) VALUES('peak_eq',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .bind(String(peak)).run();
+    const ph = await env.DB.prepare("SELECT value FROM settings WHERE key='dd_halt'").first<{ value: string }>();
+    const wasHalt = ph?.value === "1";
+    const dd = peak > 0 ? (peak - eq) / peak : 0;
+    ddHalt = wasHalt ? dd > 0.10 : dd > 0.15; // histeresis: %15'te dur, <%10'a inene kadar acik kalma
+    if (ddHalt !== wasHalt) {
+      await env.DB.prepare("INSERT INTO settings (key,value) VALUES('dd_halt',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .bind(ddHalt ? "1" : "0").run();
+      await tg(env, ddHalt
+        ? `🛑 DRAWDOWN KORUMASI: portföy -%${(dd * 100).toFixed(1)} — yeni long/grid girişleri durduruldu`
+        : `✅ DRAWDOWN KORUMASI KALKTI — girişler yeniden açıldı`);
+      log.push(`dd_halt=${ddHalt} dd=${(dd * 100).toFixed(1)}%`);
+    }
+  } catch (e) { log.push(`dd kontrol: ${e}`); }
+
   for (const strat of STRATEGIES) {
     const th = Math.floor(strat.members.length / 2) + 1;
     for (const [sym, data] of pairData) {
@@ -489,7 +516,7 @@ export async function runBot(env: BotEnv): Promise<string> {
         const trailHit = state.position === "long" && peak > state.entry_price * (1 + TRAIL_ACT)
           && price < peak * (1 - TRAIL);
 
-        if (sig.enter && state.position === "flat"
+        if (sig.enter && state.position === "flat" && !ddHalt
             && (openCount.get(strat.name) ?? 0) < MAX_POS) {
           const bal = walMap.get(strat.name) ?? WALLET_START;
           // bileşik stake: bakiyenin %5'i (min $10, max $250) — kâr da stake'i büyütür
@@ -504,8 +531,8 @@ export async function runBot(env: BotEnv): Promise<string> {
           openCount.set(strat.name, (openCount.get(strat.name) ?? 0) + 1);
           await savePos(env.DB, ns);
           await setWallet(env.DB, strat.name, bal - cost);
-          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price) VALUES (?,?,?,?,?,?,?,?)")
-            .bind(strat.name, sym, "BUY", price, amount, 0, ts, price).run();
+          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
+            .bind(strat.name, sym, "BUY", price, amount, 0, ts, price, regimeTag).run();
           await tg(env, `🟢 [${strat.label}] BUY ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} — ${strat.name} bot`);
           log.push(`${strat.name}/${sym}: BUY @ ${price.toFixed(2)}`);
         } else if ((sig.exit || slHit || trailHit) && state.position === "long") {
@@ -519,8 +546,8 @@ export async function runBot(env: BotEnv): Promise<string> {
           openCount.set(strat.name, Math.max(0, (openCount.get(strat.name) ?? 1) - 1));
           await savePos(env.DB, ns);
           await setWallet(env.DB, strat.name, bal + net);
-          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price) VALUES (?,?,?,?,?,?,?,?)")
-            .bind(strat.name, sym, "SELL", price, state.amount, pnl, ts, state.entry_price).run();
+          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
+            .bind(strat.name, sym, "SELL", price, state.amount, pnl, ts, state.entry_price, regimeTag).run();
           const pct = ((price - state.entry_price) / state.entry_price * 100).toFixed(2);
           const sgn = pnl >= 0 ? "+" : "";
           let reason = "exit signal";
@@ -584,8 +611,8 @@ export async function runBot(env: BotEnv): Promise<string> {
           shortOpen.set(sb.name, (shortOpen.get(sb.name) ?? 0) + 1);
           await savePos(env.DB, ns);
           await setWallet(env.DB, sb.name, bal - use);
-          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price) VALUES (?,?,?,?,?,?,?,?)")
-            .bind(sb.name, sym, "SHORT", price, amount, 0, ts, price).run();
+          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
+            .bind(sb.name, sym, "SHORT", price, amount, 0, ts, price, regimeTag).run();
           await tg(env, `🔴 [${sb.label}] SHORT ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} — ${sb.name} bot`);
           log.push(`${sb.name}/${sym}: SHORT @ ${price.toFixed(2)}`);
         } else if ((sig.exit || slHit || trailHit) && state.position === "short") {
@@ -600,8 +627,8 @@ export async function runBot(env: BotEnv): Promise<string> {
           shortOpen.set(sb.name, Math.max(0, (shortOpen.get(sb.name) ?? 1) - 1));
           await savePos(env.DB, ns);
           await setWallet(env.DB, sb.name, bal + state.entry_cost + net);
-          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price) VALUES (?,?,?,?,?,?,?,?)")
-            .bind(sb.name, sym, "COVER", price, state.amount, pnl, ts, state.entry_price).run();
+          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
+            .bind(sb.name, sym, "COVER", price, state.amount, pnl, ts, state.entry_price, regimeTag).run();
           const pct = ((state.entry_price - price) / state.entry_price * 100).toFixed(2);
           const sgn = pnl >= 0 ? "+" : "";
           let reason = "exit signal";
@@ -650,7 +677,7 @@ export async function runBot(env: BotEnv): Promise<string> {
         if (price > g.anchor) g.anchor = price;
         // fiyat tepeden %4 dustu ve %12'den derin degilse + uptrend → AL
         const inZone = price <= g.anchor * (1 - GRID_STEP) && price >= g.anchor * (1 - GRID_STEP * 3);
-        if (pairUp && inZone) {
+        if (pairUp && inZone && !ddHalt) {
           const dynStake = Math.min(Math.max(bal * STAKE_PCT, STAKE_MIN), STAKE_MAX);
           const use = Math.min(dynStake, bal);
           if (use > 0) {
@@ -661,8 +688,8 @@ export async function runBot(env: BotEnv): Promise<string> {
               ON CONFLICT(bot,pair) DO UPDATE SET anchor=excluded.anchor,coin=excluded.coin,buy_price=excluded.buy_price,cost=excluded.cost,last_ts=excluded.last_ts`)
               .bind(gb.name, gb.pair, g.anchor, g.coin, g.buy_price, g.cost, ts).run();
             await setWallet(env.DB, gb.name, bal - use);
-            await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price) VALUES (?,?,?,?,?,?,?,?)")
-              .bind(gb.name, gb.pair, "BUY", price, amount, 0, ts, price).run();
+            await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
+              .bind(gb.name, gb.pair, "BUY", price, amount, 0, ts, price, regimeTag).run();
             await tg(env, `🟢 [${gb.label}] GRID AL ${gb.pair.replace("USDT", "/USDT")} @ ${price.toFixed(4)}`);
             log.push(`${gb.name}: GRID BUY @ ${price.toFixed(2)}`);
           }
@@ -682,8 +709,8 @@ export async function runBot(env: BotEnv): Promise<string> {
             ON CONFLICT(bot,pair) DO UPDATE SET anchor=excluded.anchor,coin=excluded.coin,buy_price=excluded.buy_price,cost=excluded.cost,last_ts=excluded.last_ts`)
             .bind(gb.name, gb.pair, price, 0, 0, 0, ts).run();
           await setWallet(env.DB, gb.name, nb);
-          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price) VALUES (?,?,?,?,?,?,?,?)")
-            .bind(gb.name, gb.pair, "SELL", price, g.coin, pnl, ts, g.buy_price).run();
+          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
+            .bind(gb.name, gb.pair, "SELL", price, g.coin, pnl, ts, g.buy_price, regimeTag).run();
           await tg(env, `🟢 [${gb.label}] GRID SAT ${gb.pair.replace("USDT", "/USDT")} @ ${price.toFixed(4)} — PnL: ${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)} USDT`);
           log.push(`${gb.name}: GRID SELL pnl=${pnl.toFixed(2)}`);
           g.coin = 0; g.buy_price = 0; g.cost = 0; g.anchor = price; g.last_ts = ts;
@@ -743,5 +770,9 @@ export async function botStatus(env: BotEnv) {
   }
   const lastRun = await env.DB.prepare("SELECT value FROM settings WHERE key='last_run'")
     .first<{ value: string }>();
-  return { bots, last_run: lastRun?.value || null };
+  // pair bazli toplam PnL — hangi pair'ler kazandiriyor/zarar ettiriyor
+  const pairPnl = await env.DB.prepare(
+    "SELECT pair, SUM(pnl) AS pnl, COUNT(*) AS n FROM mb_trades WHERE pnl != 0 GROUP BY pair ORDER BY pnl DESC"
+  ).all();
+  return { bots, last_run: lastRun?.value || null, pair_pnl: pairPnl.results };
 }
