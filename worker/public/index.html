@@ -1311,22 +1311,23 @@ function drawChart() {
   }));
   chartHit = pts;
 
-  // renk: son deger ilk degerden yukaridaysa yesil zemin, asagidaysa kirmizi
-  const up = equityData[equityData.length - 1] >= equityData[0];
-  const fillCol = up ? '0,214,143' : '255,77,109';
-
-  // Gradient fill
-  const grad = ctx.createLinearGradient(0, pad.top, 0, pad.top + ch);
-  grad.addColorStop(0, `rgba(${fillCol},0.20)`);
-  grad.addColorStop(0.7, `rgba(${fillCol},0.04)`);
-  grad.addColorStop(1, `rgba(${fillCol},0)`);
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pad.top + ch);
-  pts.forEach(p => ctx.lineTo(p.x, p.y));
-  ctx.lineTo(pts[pts.length - 1].x, pad.top + ch);
-  ctx.closePath();
-  ctx.fill();
+  // Dolgu: her segmentin altini kendi rengine boya (yukselen=yesil, dusen=kirmizi)
+  const baseY = pad.top + ch;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const upSeg = pts[i + 1].v >= pts[i].v;
+    const col = upSeg ? '0,214,143' : '255,77,109';
+    const g = ctx.createLinearGradient(0, Math.min(pts[i].y, pts[i + 1].y), 0, baseY);
+    g.addColorStop(0, `rgba(${col},0.16)`);
+    g.addColorStop(1, `rgba(${col},0.01)`);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(pts[i].x, pts[i].y);
+    ctx.lineTo(pts[i + 1].x, pts[i + 1].y);
+    ctx.lineTo(pts[i + 1].x, baseY);
+    ctx.lineTo(pts[i].x, baseY);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   // Line: her segment kendi yonunde renklenir (yukselen=yesil, dusen=kirmizi)
   ctx.lineWidth = 1.8;
@@ -1342,6 +1343,7 @@ function drawChart() {
 
   // Final point marker
   const last = pts[pts.length - 1];
+  const up = equityData[equityData.length - 1] >= equityData[0];
   ctx.fillStyle = up ? '#00d68f' : '#ff4d6d';
   ctx.beginPath();
   ctx.arc(last.x, last.y, 3.5, 0, Math.PI * 2);
