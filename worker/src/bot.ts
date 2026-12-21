@@ -756,8 +756,14 @@ export async function runBot(env: BotEnv): Promise<string> {
   const gridMap = new Map<string, any>();
   for (const r of gridRows.results) gridMap.set(`${r.bot}|${r.pair}`, r);
   for (const gb of GRID_BOTS) {
+    // pair bu shard'da islenmese bile equity yazilsin (yoksa grafik toplami eksik bot sayar)
+    const writeEq = async () => {
+      const bal = walMap.get(gb.name) ?? WALLET_START;
+      await env.DB.prepare("INSERT OR REPLACE INTO mb_equity (bot, ts, balance) VALUES (?,?,?)")
+        .bind(gb.name, now, bal).run();
+    };
     const data = pairData.get(gb.pair);
-    if (!data) continue;
+    if (!data) { await writeEq(); continue; }
     try {
       const { ind, candles } = data;
       const n = candles.length, i = n - 2;
@@ -768,7 +774,7 @@ export async function runBot(env: BotEnv): Promise<string> {
         g = { bot: gb.name, pair: gb.pair, anchor: price, coin: 0, buy_price: 0, cost: 0, last_ts: 0 };
         gridMap.set(gkey, g);
       }
-      if (g.last_ts >= ts) continue;
+      if (g.last_ts >= ts) { await writeEq(); continue; }
       const pairUp = ind.closes[i] > ind.ema200[i]; // sadece uptrend — dusen bicak yok
       const bal = walMap.get(gb.name) ?? WALLET_START;
 
@@ -822,9 +828,7 @@ export async function runBot(env: BotEnv): Promise<string> {
     } catch (e) {
       log.push(`${gb.name}: HATA ${e}`);
     }
-    const bal = walMap.get(gb.name) ?? WALLET_START;
-    await env.DB.prepare("INSERT OR REPLACE INTO mb_equity (bot, ts, balance) VALUES (?,?,?)")
-      .bind(gb.name, now, bal).run();
+    await writeEq();
   }
 
   // acik pozisyonlarin guncel fiyatlarini toplu yaz
