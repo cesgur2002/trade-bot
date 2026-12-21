@@ -370,18 +370,22 @@ export async function runBot(env: BotEnv): Promise<string> {
   const pairs = allPairs.filter((_, idx) => idx % 2 === shard);
   const log: string[] = [];
 
-  // rejim filtresi
+  // rejim filtresi + volatilite olcumu (ATR%)
   let regimeOk = false;
+  let btcAtrPct = 0;
   try {
     const btcCandles = await fetchKlines(REGIME_SYMBOL);
     const btcInd = buildIndicators(btcCandles);
     if (btcInd) {
       const i = btcCandles.length - 2;
       regimeOk = btcInd.closes[i] > btcInd.ema200[i];
+      btcAtrPct = isFinite(btcInd.atr[i]) ? btcInd.atr[i] / btcInd.closes[i] : 0;
     }
   } catch (e) {
     log.push(`BTC rejim verisi alinamadi: ${e}`);
   }
+  // volatilite freni: 4h ATR >%2 → stake yarim, >%3 → yeni giris yok
+  const volMul = btcAtrPct > 0.03 ? 0 : btcAtrPct > 0.02 ? 0.5 : 1;
 
   // rejim degisimi bildirimi
   try {
@@ -455,6 +459,26 @@ export async function runBot(env: BotEnv): Promise<string> {
   const walRows = await env.DB.prepare("SELECT bot, balance FROM mb_wallet").all<{ bot: string; balance: number }>();
   const walMap = new Map<string, number>();
   for (const r of walRows.results) walMap.set(r.bot, r.balance);
+
+  // strateji karne: son 30 kapanan işlemde toplam PnL negatifse yeni girişleri durdur.
+  // Otomatik iyileşir — performans düzelince stake geri gelir. (karantina)
+  const quar = new Map<string, number>();
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT bot, pnl FROM mb_trades WHERE side IN ('SELL','COVER') AND pnl != 0 ORDER BY ts DESC LIMIT 20000"
+    ).all<{ bot: string; pnl: number }>();
+    const cnt = new Map<string, number>(), sum = new Map<string, number>();
+    for (const r of rows.results) {
+      const c = cnt.get(r.bot) ?? 0;
+      if (c >= 30) continue;
+      cnt.set(r.bot, c + 1);
+      sum.set(r.bot, (sum.get(r.bot) ?? 0) + r.pnl);
+    }
+    for (const [b, n] of cnt) if (n >= 15 && (sum.get(b) ?? 0) < 0) quar.set(b, 0);
+  } catch (e) { log.push(`karne hatasi: ${e}`); }
+  const stakeMul = (name: string) => (quar.get(name) ?? 1) * volMul;
+  if (quar.size) log.push(`karantina: ${[...quar.keys()].join(",")} | volMul=${volMul} atr=${(btcAtrPct * 100).toFixed(2)}%`);
+
   const flatPos = (bot: string, pair: string): PosRow =>
     ({ bot, pair, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: 0, last_price: 0, peak_price: 0 });
   const dirtyPos = new Set<string>(); // son fiyat guncellemesi gereken acik pozisyonlar
@@ -532,9 +556,9 @@ export async function runBot(env: BotEnv): Promise<string> {
             && (openCount.get(strat.name) ?? 0) < MAX_POS) {
           const bal = walMap.get(strat.name) ?? WALLET_START;
           // bileşik stake: bakiyenin %5'i (min $10, max $250) — kâr da stake'i büyütür
-          const dynStake = Math.min(Math.max(bal * STAKE_PCT, STAKE_MIN), STAKE_MAX);
+          const dynStake = Math.round(Math.min(Math.max(bal * STAKE_PCT, STAKE_MIN), STAKE_MAX) * stakeMul(strat.name));
           const use = Math.min(dynStake, bal);
-          if (use <= 0) { log.push(`${strat.name}/${sym}: bakiye yok`); continue; }
+          if (use <= 0) { if (stakeMul(strat.name) > 0) log.push(`${strat.name}/${sym}: bakiye yok`); continue; }
           const amount = (use * (1 - FEE)) / price;
           const cost = amount * price;
           walMap.set(strat.name, bal - cost);
@@ -614,9 +638,9 @@ export async function runBot(env: BotEnv): Promise<string> {
 
         if (sig.enter && state.position === "flat" && (shortOpen.get(sb.name) ?? 0) < MAX_POS) {
           const bal = walMap.get(sb.name) ?? WALLET_START;
-          const dynStake = Math.min(Math.max(bal * STAKE_PCT, STAKE_MIN), STAKE_MAX);
+          const dynStake = Math.round(Math.min(Math.max(bal * STAKE_PCT, STAKE_MIN), STAKE_MAX) * stakeMul(sb.name));
           const use = Math.min(dynStake, bal);
-          if (use <= 0) { log.push(`${sb.name}/${sym}: bakiye yok`); continue; }
+          if (use <= 0) { if (stakeMul(sb.name) > 0) log.push(`${sb.name}/${sym}: bakiye yok`); continue; }
           const amount = use / price; // short: coine ihtiyac yok, margin rezerve
           walMap.set(sb.name, bal - use);
           const ns = { ...state, position: "short", entry_price: price, amount, entry_cost: use, last_ts: ts, last_price: price, peak_price: price };
@@ -692,7 +716,7 @@ export async function runBot(env: BotEnv): Promise<string> {
         // fiyat tepeden %4 dustu ve %12'den derin degilse + uptrend → AL
         const inZone = price <= g.anchor * (1 - GRID_STEP) && price >= g.anchor * (1 - GRID_STEP * 3);
         if (pairUp && inZone && !ddHalt) {
-          const dynStake = Math.min(Math.max(bal * STAKE_PCT, STAKE_MIN), STAKE_MAX);
+          const dynStake = Math.round(Math.min(Math.max(bal * STAKE_PCT, STAKE_MIN), STAKE_MAX) * stakeMul(gb.name));
           const use = Math.min(dynStake, bal);
           if (use > 0) {
             const amount = (use * (1 - FEE)) / price;
