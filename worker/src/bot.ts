@@ -186,6 +186,11 @@ async function ensureTables(db: D1Database) {
     payload TEXT NOT NULL,
     last_ts INTEGER NOT NULL
   )`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS mb_miss (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot TEXT, pair TEXT, side TEXT, price REAL, reason TEXT, ts INTEGER,
+    resolved INTEGER NOT NULL DEFAULT 0, ret REAL
+  )`).run();
   for (const s of [...STRATEGIES, ...SHORT_BASE.map(b => ({ name: b.name })), ...GRID_BOTS]) {
     await db.prepare("INSERT OR IGNORE INTO mb_wallet (bot, balance) VALUES (?, ?)")
       .bind(s.name, WALLET_START).run();
@@ -221,6 +226,18 @@ async function savePos(db: D1Database, s: PosRow) {
     amount=excluded.amount, entry_cost=excluded.entry_cost, last_ts=excluded.last_ts, last_price=excluded.last_price,
     peak_price=excluded.peak_price`)
     .bind(s.bot, s.pair, s.position, s.entry_price, s.amount, s.entry_cost, s.last_ts, s.last_price, s.peak_price || s.entry_price).run();
+}
+
+// kacan firsat kaydi: enter sinyali geldi ama filtre engelledi
+async function logMiss(env: BotEnv, bot: string, pair: string, side: string, price: number, reason: string) {
+  try {
+    const dup = await env.DB.prepare(
+      "SELECT id FROM mb_miss WHERE bot=? AND pair=? AND side=? AND resolved=0 AND ts>? LIMIT 1"
+    ).bind(bot, pair, side, Date.now() - 4 * 3600 * 1000).first();
+    if (dup) return;
+    await env.DB.prepare("INSERT INTO mb_miss (bot, pair, side, price, reason, ts) VALUES (?,?,?,?,?,?)")
+      .bind(bot, pair, side, price, reason, Date.now()).run();
+  } catch {}
 }
 
 async function tg(env: BotEnv, text: string) {
@@ -552,6 +569,15 @@ export async function runBot(env: BotEnv): Promise<string> {
         const trailHit = state.position === "long" && peak > state.entry_price * (1 + TRAIL_ACT)
           && price < peak * (1 - TRAIL);
 
+        // enter sinyali gelip de filtreye takildiysa kacan firsat olarak kaydet
+        if (sig.enter && state.position === "flat"
+            && !(regimeOk && !ddHalt && (openCount.get(strat.name) ?? 0) < MAX_POS && stakeMul(strat.name) > 0)) {
+          const reason = !regimeOk ? "regime" : ddHalt ? "dd_halt"
+            : (openCount.get(strat.name) ?? 0) >= MAX_POS ? "max_pos"
+            : stakeMul(strat.name) <= 0 ? (quar.has(strat.name) ? "karantina" : "volatilite") : "bilinmeyen";
+          await logMiss(env, strat.name, sym, "long", price, reason);
+        }
+
         if (sig.enter && state.position === "flat" && regimeOk && !ddHalt
             && (openCount.get(strat.name) ?? 0) < MAX_POS) {
           const bal = walMap.get(strat.name) ?? WALLET_START;
@@ -635,6 +661,14 @@ export async function runBot(env: BotEnv): Promise<string> {
         const low = state.peak_price || state.entry_price; // short'ta peak_price = en dusuk fiyat
         const trailHit = state.position === "short" && low > 0 && low < state.entry_price * (1 - TRAIL_ACT)
           && price > low * (1 + TRAIL);
+
+        // short icin de ayni kacan firsat kaydi
+        if (sig.enter && state.position === "flat"
+            && !((shortOpen.get(sb.name) ?? 0) < MAX_POS && stakeMul(sb.name) > 0)) {
+          const reason = (shortOpen.get(sb.name) ?? 0) >= MAX_POS ? "max_pos"
+            : stakeMul(sb.name) <= 0 ? (quar.has(sb.name) ? "karantina" : "volatilite") : "bilinmeyen";
+          await logMiss(env, sb.name, sym, "short", price, reason);
+        }
 
         if (sig.enter && state.position === "flat" && (shortOpen.get(sb.name) ?? 0) < MAX_POS) {
           const bal = walMap.get(sb.name) ?? WALLET_START;
@@ -936,9 +970,104 @@ export async function auditBot(env: BotEnv): Promise<string> {
     .bind(Date.now() - 3 * 24 * 3600 * 1000).run();
   if ((stale.meta?.changes ?? 0) > 0) fixes.push(`${stale.meta.changes} eski kline cache silindi`);
 
+  // 7) kacan firsat analizi: 20s+ onceki miss'leri guncel fiyatla degerlendir
+  //    ret>0 → kacan firsat (keşke girseydik), ret<0 → dogru karardi
+  try {
+    const misses = await env.DB.prepare(
+      "SELECT id, pair, side, price FROM mb_miss WHERE resolved=0 AND ts < ? AND ts > ? LIMIT 300"
+    ).bind(Date.now() - 20 * 3600 * 1000, Date.now() - 7 * 24 * 3600 * 1000).all<any>();
+    let resolved = 0;
+    for (const m of misses.results) {
+      const ck = await env.DB.prepare("SELECT payload FROM klines_cache WHERE pair=?").bind(m.pair)
+        .first<{ payload: string }>();
+      if (!ck) continue;
+      try {
+        const cs = JSON.parse(ck.payload) as Candle[];
+        const px = cs[cs.length - 1]?.c;
+        if (!px) continue;
+        const ret = m.side === "short" ? (m.price - px) / m.price : (px - m.price) / m.price;
+        await env.DB.prepare("UPDATE mb_miss SET resolved=1, ret=? WHERE id=?").bind(ret, m.id).run();
+        resolved++;
+      } catch {}
+    }
+    if (resolved) fixes.push(`${resolved} kacan firsat degerlendirildi`);
+  } catch {}
+
   if (fixes.length) {
     await tg(env, `🔧 DENETIM: ${fixes.length} düzeltme\n` + fixes.slice(0, 10).join("\n"));
     return `audit: ${fixes.length} fix — ` + fixes.slice(0, 5).join(" | ");
   }
   return "audit: temiz";
+}
+
+// --- GUNLUK TELEGRAM RAPORU (UTC 00:00 civari, gunde 1 kez) ---
+export async function dailyReport(env: BotEnv): Promise<string> {
+  await ensureTables(env.DB);
+  const today = new Date().toISOString().slice(0, 10);
+  const last = await env.DB.prepare("SELECT value FROM settings WHERE key='last_daily'").first<{ value: string }>();
+  if (last?.value === today) return "daily: skip";
+  await env.DB.prepare("INSERT INTO settings (key,value) VALUES('last_daily',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    .bind(today).run();
+
+  const since = Date.now() - 24 * 3600 * 1000;
+  const tr = await env.DB.prepare(
+    "SELECT bot, side, pnl, pair FROM mb_trades WHERE ts > ?"
+  ).bind(since).all<{ bot: string; side: string; pnl: number; pair: string }>();
+
+  let n = 0, closed = 0, pnl = 0;
+  const byBot = new Map<string, number>();
+  for (const t of tr.results) {
+    n++;
+    if (t.side === "SELL" || t.side === "COVER") { closed++; pnl += t.pnl || 0; }
+    byBot.set(t.bot, (byBot.get(t.bot) ?? 0) + (t.pnl || 0));
+  }
+  const ranked = [...byBot.entries()].sort((a, b) => b[1] - a[1]);
+  const best = ranked[0], worst = ranked[ranked.length - 1];
+
+  // karantinadaki botlar (son 30 kapali islemde negatif)
+  const quar: string[] = [];
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT bot, pnl FROM mb_trades WHERE side IN ('SELL','COVER') AND pnl != 0 ORDER BY ts DESC LIMIT 20000"
+    ).all<{ bot: string; pnl: number }>();
+    const cnt = new Map<string, number>(), sum = new Map<string, number>();
+    for (const r of rows.results) {
+      const c = cnt.get(r.bot) ?? 0;
+      if (c >= 30) continue;
+      cnt.set(r.bot, c + 1);
+      sum.set(r.bot, (sum.get(r.bot) ?? 0) + r.pnl);
+    }
+    for (const [b, nn] of cnt) if (nn >= 15 && (sum.get(b) ?? 0) < 0) quar.push(b);
+  } catch {}
+
+  // kacan firsatlar: neden bazinda ortalama getiri (7 gun)
+  const missRows = await env.DB.prepare(
+    "SELECT reason, ret FROM mb_miss WHERE resolved=1 AND ts > ?"
+  ).bind(Date.now() - 7 * 24 * 3600 * 1000).all<{ reason: string; ret: number }>();
+  const byReason = new Map<string, { n: number; sum: number; pos: number }>();
+  for (const m of missRows.results) {
+    const r = byReason.get(m.reason) ?? { n: 0, sum: 0, pos: 0 };
+    r.n++; r.sum += m.ret; if (m.ret > 0) r.pos++;
+    byReason.set(m.reason, r);
+  }
+
+  const regime = await env.DB.prepare("SELECT value FROM settings WHERE key='regime'").first<{ value: string }>();
+  const dd = await env.DB.prepare("SELECT value FROM settings WHERE key='dd_halt'").first<{ value: string }>();
+
+  const lines: string[] = [`📊 GÜNLÜK RAPOR — ${today}`];
+  lines.push(`İşlem: ${n} (${closed} kapanış) · PnL: ${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)} USDT`);
+  if (best) lines.push(`En iyi: ${best[0]} ${best[1] >= 0 ? "+" : ""}${best[1].toFixed(2)}`);
+  if (worst && worst !== best) lines.push(`En kötü: ${worst[0]} ${worst[1] >= 0 ? "+" : ""}${worst[1].toFixed(2)}`);
+  lines.push(`Rejim: ${regime?.value === "bull" ? "🐂 bull" : "🐻 bear"} · DD: ${dd?.value === "1" ? "🛑 aktif" : "normal"}`);
+  if (quar.length) lines.push(`Karantina: ${quar.slice(0, 8).join(", ")}${quar.length > 8 ? ` +${quar.length - 8}` : ""}`);
+  if (byReason.size) {
+    lines.push("Kaçan fırsatlar (7g):");
+    for (const [reason, r] of [...byReason.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 5)) {
+      const avg = (r.sum / r.n) * 100;
+      lines.push(`  ${reason}: ${r.n} miss, ort. ${avg >= 0 ? "+" : ""}${avg.toFixed(1)}% → ${avg > 2 ? "fırsat kaçtı" : avg < -2 ? "doğru karardı" : "nötr"}`);
+    }
+  }
+  const msg = lines.join("\n");
+  await tg(env, msg);
+  return `daily: ${n} islem, pnl=${pnl.toFixed(2)}, miss=${missRows.results.length}`;
 }
