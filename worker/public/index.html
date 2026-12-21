@@ -1238,6 +1238,7 @@ setInterval(tickClock, 1000);
    EQUITY CHART (canvas)
    ============================================================ */
 let equityData = [];
+let equityTs = []; // her noktanin timestamp'i (x ekseni etiketleri icin)
 let cloudEquityActive = false; // cloud bot equity'si varsa freqtrade daily grafiği ezmesin
 let portfolioValueNum = 990;
 let chartHit = [];
@@ -1358,6 +1359,27 @@ function drawChart() {
   ctx.strokeStyle = '#0f131b';
   ctx.lineWidth = 2;
   ctx.stroke();
+
+  // X ekseni: zaman etiketleri (ilk/orta/son + aralar)
+  if (equityTs.length === equityData.length && equityTs.length > 1) {
+    ctx.font = '9.5px JetBrains Mono, monospace';
+    ctx.fillStyle = '#5e6878';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    const n = equityTs.length;
+    const labelCount = Math.min(6, n);
+    const spanMs = equityTs[n - 1] - equityTs[0];
+    const withTime = spanMs < 36 * 3600 * 1000; // 1.5 gunden kisaysa saat de goster
+    for (let k = 0; k < labelCount; k++) {
+      const idx = Math.round(k * (n - 1) / (labelCount - 1));
+      const p = pts[idx];
+      const d = new Date(equityTs[idx]);
+      const txt = withTime
+        ? d.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+        : d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' });
+      ctx.fillText(txt, p.x, pad.top + ch + 6);
+    }
+  }
 }
 
 /* Chart hover tooltip */
@@ -1521,7 +1543,9 @@ async function refreshCloudBot() {
     }
     if (eqMap.size) {
       cloudEquityActive = true;
-      equityData = [...eqMap.entries()].sort((a, b2) => a[0] - b2[0]).map(([, v]) => v);
+      const sorted = [...eqMap.entries()].sort((a, b2) => a[0] - b2[0]);
+      equityTs = sorted.map(([t]) => +t);
+      equityData = sorted.map(([, v]) => v);
       drawChart();
     }
 
@@ -1716,8 +1740,9 @@ async function refreshEquity() {
   try {
     const d = await apiGet('/api/v1/daily');
     const rows = (d.data || []).slice().reverse(); // eskiden yeniye
-    if (!rows.length) { equityData = []; drawChart(); return; }
+    if (!rows.length) { equityData = []; equityTs = []; drawChart(); return; }
     let cum = 0;
+    equityTs = rows.map(r => new Date(r.date).getTime());
     equityData = rows.map(r => {
       cum += r.abs_profit || 0;
       return (r.starting_balance || 1000) + cum;
