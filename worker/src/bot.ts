@@ -116,10 +116,10 @@ const SHORT_BASE: { name: string; label: string; fn: ShortFn }[] = [
     enter: bear && ind.closes[i] < ind.dcLower[i] && ind.closes[i] < ind.ema200[i],
     exit: ind.closes[i] > ind.ema20[i] || !bear,
   })},
-  // s3 SupertrendShort: supertrend asagi flip
-  { name: "sh3", label: "SH·SuperST", fn: (ind, i, p) => ({
-    enter: !ind.stUp[i] && ind.stUp[p],
-    exit: ind.stUp[i] && !ind.stUp[p],
+  // s3 SupertrendShort: supertrend asagi flip (sadece ayida)
+  { name: "sh3", label: "SH·SuperST", fn: (ind, i, p, bear) => ({
+    enter: bear && !ind.stUp[i] && ind.stUp[p],
+    exit: ind.stUp[i] && !ind.stUp[p] || !bear,
   })},
 ];
 
@@ -522,7 +522,7 @@ export async function runBot(env: BotEnv): Promise<string> {
         const trailHit = state.position === "long" && peak > state.entry_price * (1 + TRAIL_ACT)
           && price < peak * (1 - TRAIL);
 
-        if (sig.enter && state.position === "flat" && !ddHalt
+        if (sig.enter && state.position === "flat" && regimeOk && !ddHalt
             && (openCount.get(strat.name) ?? 0) < MAX_POS) {
           const bal = walMap.get(strat.name) ?? WALLET_START;
           // bileşik stake: bakiyenin %5'i (min $10, max $250) — kâr da stake'i büyütür
@@ -541,7 +541,7 @@ export async function runBot(env: BotEnv): Promise<string> {
             .bind(strat.name, sym, "BUY", price, amount, 0, ts, price, regimeTag).run();
           await tg(env, `🟢 [${strat.label}] BUY ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} — ${strat.name} bot`);
           log.push(`${strat.name}/${sym}: BUY @ ${price.toFixed(2)}`);
-        } else if ((sig.exit || slHit || trailHit) && state.position === "long") {
+        } else if ((sig.exit || slHit || trailHit || !regimeOk) && state.position === "long") {
           const gross = state.amount * price;
           const net = gross * (1 - FEE);
           const pnl = net - state.entry_cost;
@@ -557,7 +557,8 @@ export async function runBot(env: BotEnv): Promise<string> {
           const pct = ((price - state.entry_price) / state.entry_price * 100).toFixed(2);
           const sgn = pnl >= 0 ? "+" : "";
           let reason = "exit signal";
-          if (trailHit && !sig.exit && !slHit) reason = "📈 TRAILING STOP";
+          if (!regimeOk) reason = "🔄 REJİM→AYI";
+          else if (trailHit && !sig.exit && !slHit) reason = "📈 TRAILING STOP";
           else if (slHit && !sig.exit) reason = "⛔ STOPLOSS";
           await tg(env, `${pnl >= 0 ? "🟢" : "🔴"} [${strat.label}] SELL ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} (${sgn}${pct}%) — ${reason} · PnL: ${sgn}${pnl.toFixed(2)} USDT`);
           log.push(`${strat.name}/${sym}: SELL(${reason}) pnl=${pnl.toFixed(2)}`);
@@ -621,7 +622,7 @@ export async function runBot(env: BotEnv): Promise<string> {
             .bind(sb.name, sym, "SHORT", price, amount, 0, ts, price, regimeTag).run();
           await tg(env, `🔴 [${sb.label}] SHORT ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} — ${sb.name} bot`);
           log.push(`${sb.name}/${sym}: SHORT @ ${price.toFixed(2)}`);
-        } else if ((sig.exit || slHit || trailHit) && state.position === "short") {
+        } else if ((sig.exit || slHit || trailHit || !bearOk) && state.position === "short") {
           // short kapanis: pnl = amount*(entry - exit), margin iade + pnl
           const gross = state.amount * (state.entry_price - price);
           const net = gross * (1 - FEE);
@@ -638,7 +639,8 @@ export async function runBot(env: BotEnv): Promise<string> {
           const pct = ((state.entry_price - price) / state.entry_price * 100).toFixed(2);
           const sgn = pnl >= 0 ? "+" : "";
           let reason = "exit signal";
-          if (trailHit && !sig.exit && !slHit) reason = "📉 TRAILING STOP";
+          if (!bearOk) reason = "🔄 REJİM→BOĞA";
+          else if (trailHit && !sig.exit && !slHit) reason = "📉 TRAILING STOP";
           else if (slHit && !sig.exit) reason = "⛔ STOPLOSS";
           await tg(env, `${pnl >= 0 ? "🟢" : "🔴"} [${sb.label}] COVER ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} (${sgn}${pct}%) — ${reason} · PnL: ${sgn}${pnl.toFixed(2)} USDT`);
           log.push(`${sb.name}/${sym}: COVER(${reason}) pnl=${pnl.toFixed(2)}`);
