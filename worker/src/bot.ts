@@ -461,7 +461,7 @@ export async function runBot(env: BotEnv): Promise<string> {
   // bot basina acik pozisyon sayisi (MAX_POS limiti icin)
   const openCount = new Map<string, number>();
   for (const r of posMap.values()) {
-    if (r.position === "long" && pairData.has(r.pair))
+    if (r.position === "long")
       openCount.set(r.bot, (openCount.get(r.bot) ?? 0) + 1);
   }
 
@@ -471,7 +471,13 @@ export async function runBot(env: BotEnv): Promise<string> {
   try {
     let eq = 0;
     for (const v of walMap.values()) eq += v;
-    for (const r of posMap.values()) if (r.position === "long" && r.last_price > 0) eq += r.amount * r.last_price;
+    for (const r of posMap.values()) {
+      if (r.position === "long" && r.last_price > 0) eq += r.amount * r.last_price;
+      if (r.position === "short" && r.last_price > 0) {
+        const liab = r.amount * (r.last_price - r.entry_price);
+        if (liab > 0) eq -= liab; // acik short'un gerceklesmemis zarari
+      }
+    }
     const pk = await env.DB.prepare("SELECT value FROM settings WHERE key='peak_eq'").first<{ value: string }>();
     const peak = Math.max(parseFloat(pk?.value || "0"), eq);
     await env.DB.prepare("INSERT INTO settings (key,value) VALUES('peak_eq',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
@@ -574,7 +580,7 @@ export async function runBot(env: BotEnv): Promise<string> {
   const bearOk = !regimeOk;
   const shortOpen = new Map<string, number>();
   for (const r of posMap.values()) {
-    if (r.position === "short" && pairData.has(r.pair))
+    if (r.position === "short")
       shortOpen.set(r.bot, (shortOpen.get(r.bot) ?? 0) + 1);
   }
   for (const sb of SHORT_BASE) {
