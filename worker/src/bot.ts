@@ -793,3 +793,128 @@ export async function botStatus(env: BotEnv) {
   return { bots, last_run: lastRun?.value || null, pair_pnl: pairPnl.results,
     regime: regime?.value || null, dd_halt: dd?.value === "1" };
 }
+
+// --- SAATLIK OTOMATIK DENETIM ---
+// Tutarlilik kontrolleri yapar, buldugu hatalari otomatik duzeltir,
+// her duzeltmeyi Telegram'a bildirir. Saatte bir calisir (settings.last_audit).
+export async function auditBot(env: BotEnv): Promise<string> {
+  await ensureTables(env.DB);
+  // saatte bir: son denetim 50 dakikadan yeniyse atla
+  const last = await env.DB.prepare("SELECT value FROM settings WHERE key='last_audit'").first<{ value: string }>();
+  if (last?.value && Date.now() - new Date(last.value).getTime() < 50 * 60 * 1000) return "audit: skip";
+  await env.DB.prepare("INSERT INTO settings (key,value) VALUES('last_audit',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    .bind(new Date().toISOString()).run();
+
+  const fixes: string[] = [];
+  const flatPos = (bot: string, pair: string): PosRow =>
+    ({ bot, pair, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: 0, last_price: 0, peak_price: 0 });
+
+  // 1) cuzdan saglik kontrolu: NaN/negatif → 0'a cek (bot durur, alarm verir)
+  const walRows = await env.DB.prepare("SELECT bot, balance FROM mb_wallet").all<{ bot: string; balance: number }>();
+  for (const w of walRows.results) {
+    if (!isFinite(w.balance) || w.balance < 0) {
+      await setWallet(env.DB, w.bot, 0);
+      fixes.push(`cuzdan ${w.bot}: ${w.balance} → 0`);
+    }
+  }
+
+  // 2) pozisyon butunlugu
+  const posRows = await env.DB.prepare("SELECT * FROM mb_positions").all<PosRow>();
+  const posMap = new Map<string, PosRow>();
+  for (const r of posRows.results) posMap.set(`${r.bot}|${r.pair}`, r);
+  const walMap = new Map<string, number>();
+  for (const w of walRows.results) walMap.set(w.bot, isFinite(w.balance) && w.balance >= 0 ? w.balance : 0);
+
+  for (const r of posRows.results) {
+    let bad = false;
+    if (r.position !== "long" && r.position !== "short" && r.position !== "flat") bad = true;
+    if ((r.position === "long" || r.position === "short") && (r.amount <= 0 || r.entry_price <= 0)) bad = true;
+    if (r.position === "long" && r.entry_price > 0 && r.peak_price < r.entry_price) {
+      r.peak_price = r.entry_price; bad = true;
+    }
+    if (r.position === "short" && r.entry_price > 0 && (r.peak_price <= 0 || r.peak_price > r.entry_price)) {
+      r.peak_price = r.entry_price; bad = true;
+    }
+    if (bad) {
+      const wasOpen = r.position === "long" || r.position === "short";
+      const ns = { ...r, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, peak_price: 0 };
+      posMap.set(`${r.bot}|${r.pair}`, ns);
+      await savePos(env.DB, ns);
+      if (wasOpen) fixes.push(`bozuk pozisyon kapatildi: ${r.bot}/${r.pair} (${r.position})`);
+    }
+  }
+
+  // 3) MAX_POS asimi: bot basina max 5 acik pozisyon — fazlalari son fiyattan kapat
+  for (const dir of ["long", "short"] as const) {
+    const byBot = new Map<string, PosRow[]>();
+    for (const r of posMap.values()) {
+      if (r.position !== dir) continue;
+      if (!byBot.has(r.bot)) byBot.set(r.bot, []);
+      byBot.get(r.bot)!.push(r);
+    }
+    for (const [bot, arr] of byBot) {
+      if (arr.length <= MAX_POS) continue;
+      arr.sort((a, b) => a.last_ts - b.last_ts); // en eski once kapansin
+      const extras = arr.slice(0, arr.length - MAX_POS);
+      for (const r of extras) {
+        const px = r.last_price > 0 ? r.last_price : r.entry_price;
+        let pnl = 0, credit = 0;
+        if (dir === "long") {
+          credit = r.amount * px * (1 - FEE);
+          pnl = credit - r.entry_cost;
+        } else {
+          const net = r.amount * (r.entry_price - px) * (1 - FEE);
+          pnl = net - r.entry_cost * FEE;
+          credit = r.entry_cost + net;
+        }
+        walMap.set(bot, (walMap.get(bot) ?? 0) + credit);
+        await setWallet(env.DB, bot, walMap.get(bot)!);
+        const ns = { ...r, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, peak_price: 0 };
+        posMap.set(`${r.bot}|${r.pair}`, ns);
+        await savePos(env.DB, ns);
+        await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
+          .bind(r.bot, r.pair, dir === "long" ? "SELL" : "COVER", px, r.amount, pnl, Date.now(), r.entry_price, "audit").run();
+        fixes.push(`MAX_POS: ${bot}/${r.pair} (${dir}) otomatik kapatildi pnl=${pnl.toFixed(2)}`);
+      }
+    }
+  }
+
+  // 4) grid butunlugu: coin>0 ama cost<=0 → sifirla; flat ama maliyet kalmis → temizle
+  const gridRows = await env.DB.prepare("SELECT * FROM mb_grid").all<any>();
+  for (const g of gridRows.results) {
+    if (g.coin > 0 && g.cost <= 0) {
+      await env.DB.prepare("UPDATE mb_grid SET coin=0, buy_price=0, cost=0 WHERE bot=? AND pair=?")
+        .bind(g.bot, g.pair).run();
+      fixes.push(`grid sifirlandi: ${g.bot}/${g.pair}`);
+    } else if (g.coin <= 0 && (g.buy_price !== 0 || g.cost !== 0)) {
+      await env.DB.prepare("UPDATE mb_grid SET buy_price=0, cost=0 WHERE bot=? AND pair=?")
+        .bind(g.bot, g.pair).run();
+      fixes.push(`grid kalinti temizlendi: ${g.bot}/${g.pair}`);
+    }
+  }
+
+  // 5) settings butunlugu: kritik anahtarlar yoksa varsayilan yaz
+  for (const [k, v] of [["regime", "bear"], ["dd_halt", "0"], ["peak_eq", "0"]] as const) {
+    const cur = await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(k).first<{ value: string }>();
+    if (!cur) {
+      await env.DB.prepare("INSERT INTO settings (key,value) VALUES(?,?)").bind(k, v).run();
+      fixes.push(`settings.${k} olusturuldu`);
+    }
+  }
+  // bot takilmasi: son calisma 2 saatten eskiyse uyari
+  const lr = await env.DB.prepare("SELECT value FROM settings WHERE key='last_run'").first<{ value: string }>();
+  if (lr?.value && Date.now() - new Date(lr.value).getTime() > 2 * 3600 * 1000) {
+    fixes.push(`UYARI: son bot calismasi ${lr.value} — 2 saatten eski`);
+  }
+
+  // 6) eski kline cache temizligi (3 gunden eski)
+  const stale = await env.DB.prepare("DELETE FROM klines_cache WHERE last_ts < ?")
+    .bind(Date.now() - 3 * 24 * 3600 * 1000).run();
+  if ((stale.meta?.changes ?? 0) > 0) fixes.push(`${stale.meta.changes} eski kline cache silindi`);
+
+  if (fixes.length) {
+    await tg(env, `🔧 DENETIM: ${fixes.length} düzeltme\n` + fixes.slice(0, 10).join("\n"));
+    return `audit: ${fixes.length} fix — ` + fixes.slice(0, 5).join(" | ");
+  }
+  return "audit: temiz";
+}

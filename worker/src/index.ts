@@ -1,6 +1,6 @@
 2.
 /// <reference types="@cloudflare/workers-types" />
-import { runBot, botStatus, BotEnv } from "./bot";
+import { runBot, botStatus, auditBot, BotEnv } from "./bot";
 
 interface Env extends BotEnv {
   ASSETS: Fetcher;
@@ -367,5 +367,6 @@ export default {
   // Cron: mini bot — her 15 dakikada calisir, 4h mum kapanislarinda sinyal arar
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runBot(env).then(log => console.log("bot:", log)).catch(e => console.error("bot fail", e)));
+    ctx.waitUntil(auditBot(env).then(log => console.log("audit:", log)).catch(e => console.error("audit fail", e)));
   },
 };
