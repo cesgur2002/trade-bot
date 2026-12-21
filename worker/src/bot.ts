@@ -46,7 +46,7 @@ interface Indicators {
   stUp: boolean[];   // supertrend yonu: true = uptrend
 }
 
-type SignalFn = StratDef["signal"];
+type SignalFn = (ind: Indicators, i: number, p: number, regime: boolean) => { enter: boolean; exit: boolean };
 
 // 5 temel strateji (1b..5b) — sinyal fonksiyonlari
 const BASE: SignalFn[] = [
@@ -477,6 +477,12 @@ export async function runBot(env: BotEnv): Promise<string> {
         const liab = r.amount * (r.last_price - r.entry_price);
         if (liab > 0) eq -= liab; // acik short'un gerceklesmemis zarari
       }
+    }
+    // grid'de tutulan coinlerin piyasa degeri de portfoye dahil
+    const gridInv = await env.DB.prepare("SELECT pair, coin FROM mb_grid WHERE coin > 0").all<{ pair: string; coin: number }>();
+    for (const g of gridInv.results) {
+      const pd = pairData.get(g.pair);
+      if (pd) eq += g.coin * pd.price;
     }
     const pk = await env.DB.prepare("SELECT value FROM settings WHERE key='peak_eq'").first<{ value: string }>();
     const peak = Math.max(parseFloat(pk?.value || "0"), eq);
