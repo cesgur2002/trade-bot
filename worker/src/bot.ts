@@ -197,6 +197,8 @@ async function ensureTables(db: D1Database) {
   }
   // peak_price kolonu yoksa ekle (eski DB'ler icin)
   try { await db.prepare("ALTER TABLE mb_positions ADD COLUMN peak_price REAL NOT NULL DEFAULT 0").run(); } catch {}
+  try { await db.prepare("ALTER TABLE mb_positions ADD COLUMN cooldown_until INTEGER NOT NULL DEFAULT 0").run(); } catch {}
+  try { await db.prepare("ALTER TABLE mb_positions ADD COLUMN entry_ts INTEGER NOT NULL DEFAULT 0").run(); } catch {}
 }
 
 async function getWallet(db: D1Database, bot: string): Promise<number> {
@@ -213,6 +215,7 @@ interface PosRow {
   bot: string; pair: string; position: string;
   entry_price: number; amount: number; entry_cost: number;
   last_ts: number; last_price: number; peak_price: number;
+  cooldown_until?: number; entry_ts?: number;
 }
 async function getPos(db: D1Database, bot: string, pair: string): Promise<PosRow> {
   const r = await db.prepare("SELECT * FROM mb_positions WHERE bot=? AND pair=?").bind(bot, pair)
@@ -220,12 +223,13 @@ async function getPos(db: D1Database, bot: string, pair: string): Promise<PosRow
   return r ?? { bot, pair, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: 0, last_price: 0, peak_price: 0 };
 }
 async function savePos(db: D1Database, s: PosRow) {
-  await db.prepare(`INSERT INTO mb_positions (bot, pair, position, entry_price, amount, entry_cost, last_ts, last_price, peak_price)
-    VALUES (?,?,?,?,?,?,?,?,?)
+  await db.prepare(`INSERT INTO mb_positions (bot, pair, position, entry_price, amount, entry_cost, last_ts, last_price, peak_price, cooldown_until, entry_ts)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(bot, pair) DO UPDATE SET position=excluded.position, entry_price=excluded.entry_price,
     amount=excluded.amount, entry_cost=excluded.entry_cost, last_ts=excluded.last_ts, last_price=excluded.last_price,
-    peak_price=excluded.peak_price`)
-    .bind(s.bot, s.pair, s.position, s.entry_price, s.amount, s.entry_cost, s.last_ts, s.last_price, s.peak_price || s.entry_price).run();
+    peak_price=excluded.peak_price, cooldown_until=excluded.cooldown_until, entry_ts=excluded.entry_ts`)
+    .bind(s.bot, s.pair, s.position, s.entry_price, s.amount, s.entry_cost, s.last_ts, s.last_price,
+      s.peak_price || s.entry_price, s.cooldown_until ?? 0, s.entry_ts ?? 0).run();
 }
 
 // kacan firsat kaydi: enter sinyali geldi ama filtre engelledi
@@ -496,6 +500,16 @@ export async function runBot(env: BotEnv): Promise<string> {
   const stakeMul = (name: string) => (quar.get(name) ?? 1) * volMul;
   if (quar.size) log.push(`karantina: ${[...quar.keys()].join(",")} | volMul=${volMul} atr=${(btcAtrPct * 100).toFixed(2)}%`);
 
+  // pair yogunlasma siniri: tek pair'deki toplam acik notional portfoyun %15'ini gecemez
+  let totalWallet = 0;
+  for (const v of walMap.values()) totalWallet += v;
+  const pairCap = totalWallet * 0.15;
+  const pairNotional = new Map<string, number>();
+  for (const r of posMap.values()) {
+    if ((r.position === "long" || r.position === "short") && r.last_price > 0)
+      pairNotional.set(r.pair, (pairNotional.get(r.pair) ?? 0) + r.amount * r.last_price);
+  }
+
   const flatPos = (bot: string, pair: string): PosRow =>
     ({ bot, pair, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: 0, last_price: 0, peak_price: 0 });
   const dirtyPos = new Set<string>(); // son fiyat guncellemesi gereken acik pozisyonlar
@@ -568,18 +582,23 @@ export async function runBot(env: BotEnv): Promise<string> {
         const peak = state.peak_price || state.entry_price;
         const trailHit = state.position === "long" && peak > state.entry_price * (1 + TRAIL_ACT)
           && price < peak * (1 - TRAIL);
+        // maks tutma suresi: 21 gundur acik ve hareketsizse piyasadan kapat
+        const timeExit = state.position === "long" && (state.entry_ts ?? 0) > 0
+          && ts - (state.entry_ts ?? 0) > 21 * 24 * 3600 * 1000;
 
         // enter sinyali gelip de filtreye takildiysa kacan firsat olarak kaydet
-        if (sig.enter && state.position === "flat"
-            && !(regimeOk && !ddHalt && (openCount.get(strat.name) ?? 0) < MAX_POS && stakeMul(strat.name) > 0)) {
+        const canEnter = regimeOk && !ddHalt && (openCount.get(strat.name) ?? 0) < MAX_POS
+          && (state.cooldown_until ?? 0) <= ts && (pairNotional.get(sym) ?? 0) < pairCap && stakeMul(strat.name) > 0;
+        if (sig.enter && state.position === "flat" && !canEnter) {
           const reason = !regimeOk ? "regime" : ddHalt ? "dd_halt"
             : (openCount.get(strat.name) ?? 0) >= MAX_POS ? "max_pos"
+            : (state.cooldown_until ?? 0) > ts ? "cooldown"
+            : (pairNotional.get(sym) ?? 0) >= pairCap ? "pair_cap"
             : stakeMul(strat.name) <= 0 ? (quar.has(strat.name) ? "karantina" : "volatilite") : "bilinmeyen";
           await logMiss(env, strat.name, sym, "long", price, reason);
         }
 
-        if (sig.enter && state.position === "flat" && regimeOk && !ddHalt
-            && (openCount.get(strat.name) ?? 0) < MAX_POS) {
+        if (sig.enter && state.position === "flat" && canEnter) {
           const bal = walMap.get(strat.name) ?? WALLET_START;
           // bileşik stake: bakiyenin %5'i (min $10, max $250) — kâr da stake'i büyütür
           const dynStake = Math.round(Math.min(Math.max(bal * STAKE_PCT, STAKE_MIN), STAKE_MAX) * stakeMul(strat.name));
@@ -588,22 +607,23 @@ export async function runBot(env: BotEnv): Promise<string> {
           const amount = (use * (1 - FEE)) / price;
           const cost = amount * price;
           walMap.set(strat.name, bal - cost);
-          const ns = { ...state, position: "long", entry_price: price, amount, entry_cost: cost, last_ts: ts, last_price: price, peak_price: price };
+          const ns = { ...state, position: "long", entry_price: price, amount, entry_cost: cost, last_ts: ts, last_price: price, peak_price: price, entry_ts: ts, cooldown_until: 0 };
           posMap.set(pkey, ns);
           openCount.set(strat.name, (openCount.get(strat.name) ?? 0) + 1);
+          pairNotional.set(sym, (pairNotional.get(sym) ?? 0) + cost);
           await savePos(env.DB, ns);
           await setWallet(env.DB, strat.name, bal - cost);
           await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
             .bind(strat.name, sym, "BUY", price, amount, 0, ts, price, regimeTag).run();
           await tg(env, `🟢 [${strat.label}] BUY ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} — ${strat.name} bot`);
           log.push(`${strat.name}/${sym}: BUY @ ${price.toFixed(2)}`);
-        } else if ((sig.exit || slHit || trailHit || !regimeOk) && state.position === "long") {
+        } else if ((sig.exit || slHit || trailHit || timeExit || !regimeOk) && state.position === "long") {
           const gross = state.amount * price;
           const net = gross * (1 - FEE);
           const pnl = net - state.entry_cost;
           const bal = walMap.get(strat.name) ?? WALLET_START;
           walMap.set(strat.name, bal + net);
-          const ns = { ...state, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: ts, last_price: price, peak_price: 0 };
+          const ns = { ...state, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: ts, last_price: price, peak_price: 0, cooldown_until: ts + 2 * H4, entry_ts: 0 };
           posMap.set(pkey, ns);
           openCount.set(strat.name, Math.max(0, (openCount.get(strat.name) ?? 1) - 1));
           await savePos(env.DB, ns);
@@ -614,13 +634,14 @@ export async function runBot(env: BotEnv): Promise<string> {
           const sgn = pnl >= 0 ? "+" : "";
           let reason = "exit signal";
           if (!regimeOk) reason = "🔄 REJİM→AYI";
+          else if (timeExit && !sig.exit && !slHit && !trailHit) reason = "⏰ TIME EXIT";
           else if (trailHit && !sig.exit && !slHit) reason = "📈 TRAILING STOP";
           else if (slHit && !sig.exit) reason = "⛔ STOPLOSS";
           await tg(env, `${pnl >= 0 ? "🟢" : "🔴"} [${strat.label}] SELL ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} (${sgn}${pct}%) — ${reason} · PnL: ${sgn}${pnl.toFixed(2)} USDT`);
           log.push(`${strat.name}/${sym}: SELL(${reason}) pnl=${pnl.toFixed(2)}`);
         } else if (state.position === "long") {
           // acik pozisyon: guncel fiyat + tepe takibi (DB'ye sonda toplu yaz)
-          posMap.set(pkey, { ...state, last_price: price, peak_price: Math.max(peak, price) });
+          posMap.set(pkey, { ...state, last_price: price, peak_price: Math.max(peak, price), entry_ts: state.entry_ts || state.last_ts || ts });
           dirtyPos.add(pkey);
         }
       } catch (e) {
@@ -661,39 +682,45 @@ export async function runBot(env: BotEnv): Promise<string> {
         const low = state.peak_price || state.entry_price; // short'ta peak_price = en dusuk fiyat
         const trailHit = state.position === "short" && low > 0 && low < state.entry_price * (1 - TRAIL_ACT)
           && price > low * (1 + TRAIL);
+        const timeExit = state.position === "short" && (state.entry_ts ?? 0) > 0
+          && ts - (state.entry_ts ?? 0) > 21 * 24 * 3600 * 1000;
 
         // short icin de ayni kacan firsat kaydi
-        if (sig.enter && state.position === "flat"
-            && !((shortOpen.get(sb.name) ?? 0) < MAX_POS && stakeMul(sb.name) > 0)) {
+        const canEnterS = (shortOpen.get(sb.name) ?? 0) < MAX_POS
+          && (state.cooldown_until ?? 0) <= ts && (pairNotional.get(sym) ?? 0) < pairCap && stakeMul(sb.name) > 0;
+        if (sig.enter && state.position === "flat" && !canEnterS) {
           const reason = (shortOpen.get(sb.name) ?? 0) >= MAX_POS ? "max_pos"
+            : (state.cooldown_until ?? 0) > ts ? "cooldown"
+            : (pairNotional.get(sym) ?? 0) >= pairCap ? "pair_cap"
             : stakeMul(sb.name) <= 0 ? (quar.has(sb.name) ? "karantina" : "volatilite") : "bilinmeyen";
           await logMiss(env, sb.name, sym, "short", price, reason);
         }
 
-        if (sig.enter && state.position === "flat" && (shortOpen.get(sb.name) ?? 0) < MAX_POS) {
+        if (sig.enter && state.position === "flat" && canEnterS) {
           const bal = walMap.get(sb.name) ?? WALLET_START;
           const dynStake = Math.round(Math.min(Math.max(bal * STAKE_PCT, STAKE_MIN), STAKE_MAX) * stakeMul(sb.name));
           const use = Math.min(dynStake, bal);
           if (use <= 0) { if (stakeMul(sb.name) > 0) log.push(`${sb.name}/${sym}: bakiye yok`); continue; }
           const amount = use / price; // short: coine ihtiyac yok, margin rezerve
           walMap.set(sb.name, bal - use);
-          const ns = { ...state, position: "short", entry_price: price, amount, entry_cost: use, last_ts: ts, last_price: price, peak_price: price };
+          const ns = { ...state, position: "short", entry_price: price, amount, entry_cost: use, last_ts: ts, last_price: price, peak_price: price, entry_ts: ts, cooldown_until: 0 };
           posMap.set(pkey, ns);
           shortOpen.set(sb.name, (shortOpen.get(sb.name) ?? 0) + 1);
+          pairNotional.set(sym, (pairNotional.get(sym) ?? 0) + use);
           await savePos(env.DB, ns);
           await setWallet(env.DB, sb.name, bal - use);
           await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
             .bind(sb.name, sym, "SHORT", price, amount, 0, ts, price, regimeTag).run();
           await tg(env, `🔴 [${sb.label}] SHORT ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} — ${sb.name} bot`);
           log.push(`${sb.name}/${sym}: SHORT @ ${price.toFixed(2)}`);
-        } else if ((sig.exit || slHit || trailHit || !bearOk) && state.position === "short") {
+        } else if ((sig.exit || slHit || trailHit || timeExit || !bearOk) && state.position === "short") {
           // short kapanis: pnl = amount*(entry - exit), margin iade + pnl
           const gross = state.amount * (state.entry_price - price);
           const net = gross * (1 - FEE);
           const pnl = net - state.entry_cost * FEE;
           const bal = walMap.get(sb.name) ?? WALLET_START;
           walMap.set(sb.name, bal + state.entry_cost + net);
-          const ns = { ...state, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: ts, last_price: price, peak_price: 0 };
+          const ns = { ...state, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: ts, last_price: price, peak_price: 0, cooldown_until: ts + 2 * H4, entry_ts: 0 };
           posMap.set(pkey, ns);
           shortOpen.set(sb.name, Math.max(0, (shortOpen.get(sb.name) ?? 1) - 1));
           await savePos(env.DB, ns);
@@ -704,6 +731,7 @@ export async function runBot(env: BotEnv): Promise<string> {
           const sgn = pnl >= 0 ? "+" : "";
           let reason = "exit signal";
           if (!bearOk) reason = "🔄 REJİM→BOĞA";
+          else if (timeExit && !sig.exit && !slHit && !trailHit) reason = "⏰ TIME EXIT";
           else if (trailHit && !sig.exit && !slHit) reason = "📉 TRAILING STOP";
           else if (slHit && !sig.exit) reason = "⛔ STOPLOSS";
           await tg(env, `${pnl >= 0 ? "🟢" : "🔴"} [${sb.label}] COVER ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} (${sgn}${pct}%) — ${reason} · PnL: ${sgn}${pnl.toFixed(2)} USDT`);
@@ -711,7 +739,7 @@ export async function runBot(env: BotEnv): Promise<string> {
         } else if (state.position === "short") {
           // en dusuk fiyati izle (trail icin) — peak_price = lowest
           const newLow = Math.min(low, price);
-          posMap.set(pkey, { ...state, last_price: price, peak_price: newLow });
+          posMap.set(pkey, { ...state, last_price: price, peak_price: newLow, entry_ts: state.entry_ts || state.last_ts || ts });
           dirtyPos.add(pkey);
         }
       } catch (e) {
@@ -927,7 +955,7 @@ export async function auditBot(env: BotEnv): Promise<string> {
         }
         walMap.set(bot, (walMap.get(bot) ?? 0) + credit);
         await setWallet(env.DB, bot, walMap.get(bot)!);
-        const ns = { ...r, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, peak_price: 0 };
+        const ns = { ...r, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, peak_price: 0, cooldown_until: Date.now() + 8 * 3600 * 1000, entry_ts: 0 };
         posMap.set(`${r.bot}|${r.pair}`, ns);
         await savePos(env.DB, ns);
         await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
