@@ -1238,6 +1238,7 @@ setInterval(tickClock, 1000);
    EQUITY CHART (canvas)
    ============================================================ */
 let equityData = [];
+let cloudEquityActive = false; // cloud bot equity'si varsa freqtrade daily grafiği ezmesin
 let portfolioValueNum = 990;
 let chartHit = [];
 
@@ -1519,6 +1520,7 @@ async function refreshCloudBot() {
       eqMap.set(e.ts, (eqMap.get(e.ts) || 0) + e.balance);
     }
     if (eqMap.size) {
+      cloudEquityActive = true;
       equityData = [...eqMap.entries()].sort((a, b2) => a[0] - b2[0]).map(([, v]) => v);
       drawChart();
     }
@@ -1710,6 +1712,7 @@ async function refreshProfit() {
 }
 
 async function refreshEquity() {
+  if (cloudEquityActive) return; // cloud bot grafigi aktifse freqtrade daily ezmesin
   try {
     const d = await apiGet('/api/v1/daily');
     const rows = (d.data || []).slice().reverse(); // eskiden yeniye
