@@ -1281,26 +1281,32 @@ function drawChart() {
   const cw = W - pad.left - pad.right;
   const ch = H - pad.top - pad.bottom;
 
-  const min = Math.min(...equityData) * 0.998;
-  const max = Math.max(...equityData) * 1.002;
+  // min/max: gorunen araligi $50 katlarina yuvarla (hisse uygulamasi gibi sabit tick'ler)
+  const rawMin = Math.min(...equityData), rawMax = Math.max(...equityData);
+  const span = Math.max(rawMax - rawMin, 1);
+  // tick adimi: $50 ideal, cok sikissa buyut (50/100/200/500/1000...)
+  const STEPS = [50, 100, 200, 500, 1000, 2000, 5000, 10000];
+  let step = STEPS[0];
+  for (const s of STEPS) { if (span / s <= 12) { step = s; break; } step = s; }
+  let min = Math.floor(rawMin / step) * step;
+  let max = Math.ceil(rawMax / step) * step;
+  if (max === min) { min -= step; max += step; } // duz cizgi ortada gorunsun
   const range = max - min;
 
-  // Horizontal grid + y labels
+  // Horizontal grid + y labels: her $step'te bir cizgi, alta yakin/ustte yakin serbest
   ctx.font = '10px JetBrains Mono, monospace';
   ctx.fillStyle = '#5e6878';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  const lines = 4;
-  for (let i = 0; i <= lines; i++) {
-    const y = pad.top + (ch / lines) * i;
-    const val = max - (range / lines) * i;
+  for (let v = min; v <= max + 0.001; v += step) {
+    const y = pad.top + ch - ((v - min) / range) * ch;
     ctx.strokeStyle = '#1e2533';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(pad.left, y + 0.5);
     ctx.lineTo(pad.left + cw, y + 0.5);
     ctx.stroke();
-    ctx.fillText('$' + Math.round(val).toLocaleString(), pad.left - 8, y);
+    ctx.fillText('$' + Math.round(v).toLocaleString(), pad.left - 8, y);
   }
 
   // Points
