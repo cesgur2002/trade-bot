@@ -1323,9 +1323,11 @@ function drawChart() {
     ctx.fillText('$' + Math.round(v).toLocaleString(), pad.left - 8, y);
   }
 
-  // Points
+  // Points — x ekseni ZAMAN-orantili (bosluklar gercek zaman farkini gosterir)
+  const tOk = fTs.length === fData.length && fTs.length > 1;
+  const t0 = tOk ? fTs[0] : 0, t1 = tOk ? fTs[fTs.length - 1] : 0, tSpan = t1 - t0;
   const pts = fData.map((v, i) => ({
-    x: pad.left + (i / (fData.length - 1)) * cw,
+    x: tSpan > 0 ? pad.left + ((fTs[i] - t0) / tSpan) * cw : pad.left + (i / (fData.length - 1)) * cw,
     y: pad.top + ch - ((v - min) / range) * ch,
     v
   }));
@@ -1372,24 +1374,30 @@ function drawChart() {
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  // X ekseni: zaman etiketleri (ilk/orta/son + aralar)
-  if (fTs.length === fData.length && fTs.length > 1) {
+  // X ekseni: zaman etiketleri — 24H'de tam saatler, digerlerinde esit aralikli tarihler
+  if (tOk) {
     ctx.font = '9.5px JetBrains Mono, monospace';
     ctx.fillStyle = '#5e6878';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    const n = fTs.length;
-    const labelCount = Math.min(6, n);
-    const spanMs = fTs[n - 1] - fTs[0];
-    const withTime = spanMs < 36 * 3600 * 1000; // 1.5 gunden kisaysa saat de goster
-    for (let k = 0; k < labelCount; k++) {
-      const idx = Math.round(k * (n - 1) / (labelCount - 1));
-      const p = pts[idx];
-      const d = new Date(fTs[idx]);
-      const txt = withTime
-        ? d.toLocaleString('tr-TR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
-        : d.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', year: '2-digit' });
-      ctx.fillText(txt, p.x, pad.top + ch + 6);
+    const H = 3600 * 1000;
+    const tickTimes = [];
+    if (tSpan <= 30 * H) {
+      // saat gorunumu: tam saat sinirlarinda ~6 etiket, esit zaman araligi
+      const stepH = Math.max(1, Math.round(tSpan / H / 6));
+      for (let t = Math.ceil(t0 / H) * H; t <= t1 + 1; t += stepH * H) tickTimes.push(t);
+    } else {
+      for (let k = 0; k <= 5; k++) tickTimes.push(t0 + (tSpan * k) / 5);
+    }
+    for (const tt of tickTimes) {
+      const x = pad.left + ((tt - t0) / tSpan) * cw;
+      const d = new Date(tt);
+      const txt = tSpan <= 30 * H
+        ? d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', hour12: false })
+        : d.toLocaleDateString('tr-TR', tSpan > 200 * 24 * H
+            ? { day: '2-digit', month: 'short', year: '2-digit' }
+            : { day: '2-digit', month: 'short' });
+      ctx.fillText(txt, x, pad.top + ch + 6);
     }
   }
 }
