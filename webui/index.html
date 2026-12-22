@@ -1551,7 +1551,7 @@ async function refreshCloudBot() {
 
     // --- stats (toplam bakiye) ---
     const bal = bots.reduce((s, b) => s + (b.balance || 0), 0);
-    const walletStart = bots.length * 1000;
+    const walletStart = bots.reduce((s, b) => s + (b.name && b.name.startsWith('vx') ? 200 : 1000), 0);
     portfolioValueNum = bal;
     const pv = document.getElementById('portfolioValue');
     if (pv) pv.textContent = '$' + fmt(bal);
