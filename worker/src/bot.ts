@@ -963,10 +963,12 @@ export async function runBot(env: BotEnv): Promise<string> {
   return log.join(" | ") || "sinyal yok";
 }
 
+let statusCache: { t: number; data: any } | null = null;
 export async function botStatus(env: BotEnv) {
+  // UI 30sn'de bir cagiriyor; 15sn cache ile D1 yuku yarıya iner
+  if (statusCache && Date.now() - statusCache.t < 15000) return statusCache.data;
   await ensureTables(env.DB);
   const pairs = (env.BOT_PAIRS || "BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT").split(",");
-  const bots: any[] = [];
   const ALL_BOTS = [
     ...STRATEGIES,
     ...SHORT_BASE.map(s => ({ name: s.name, label: s.label, members: [] as number[] })),
@@ -982,20 +984,24 @@ export async function botStatus(env: BotEnv) {
   for (const r of walAll.results) walMap.set(r.bot, r.balance);
   const flatPos = (bot: string, pair: string): PosRow =>
     ({ bot, pair, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: 0, last_price: 0, peak_price: 0 });
-  for (const strat of ALL_BOTS) {
+  // paralel: 83 bot x 2 sorgu sirayla ~166 roundtrip suruyordu
+  const perBot = await Promise.all(ALL_BOTS.map(async (strat) => {
     const states = pairs.map(p => posMap.get(`${strat.name}|${p}`) ?? flatPos(strat.name, p));
-    const trades = await env.DB.prepare("SELECT * FROM mb_trades WHERE bot=? ORDER BY ts DESC LIMIT 100").bind(strat.name).all();
-    const equity = await env.DB.prepare("SELECT ts, balance FROM mb_equity WHERE bot=? ORDER BY ts DESC LIMIT 2000").bind(strat.name).all();
+    const [trades, equity] = await Promise.all([
+      env.DB.prepare("SELECT * FROM mb_trades WHERE bot=? ORDER BY ts DESC LIMIT 60").bind(strat.name).all(),
+      env.DB.prepare("SELECT ts, balance FROM mb_equity WHERE bot=? ORDER BY ts DESC LIMIT 1500").bind(strat.name).all(),
+    ]);
     equity.results.reverse(); // eskiden->yeni sira (DESC limit yeni kayitlari korur)
-    bots.push({
+    return {
       name: strat.name,
       label: strat.label,
       balance: walMap.get(strat.name) ?? WALLET_START,
       pairs: states,
       trades: trades.results,
       equity: equity.results,
-    });
-  }
+    };
+  }));
+  const bots = perBot;
   const lastRun = await env.DB.prepare("SELECT value FROM settings WHERE key='last_run'")
     .first<{ value: string }>();
   // pair bazli toplam PnL — hangi pair'ler kazandiriyor/zarar ettiriyor
@@ -1005,8 +1011,10 @@ export async function botStatus(env: BotEnv) {
   const regime = await env.DB.prepare("SELECT value FROM settings WHERE key='regime'").first<{ value: string }>();
   const dd = await env.DB.prepare("SELECT value FROM settings WHERE key='dd_halt'").first<{ value: string }>();
   const inj = await env.DB.prepare("SELECT ts, amount FROM mb_inject ORDER BY ts").all<{ ts: number; amount: number }>();
-  return { bots, last_run: lastRun?.value || null, pair_pnl: pairPnl.results,
+  const result = { bots, last_run: lastRun?.value || null, pair_pnl: pairPnl.results,
     regime: regime?.value || null, dd_halt: dd?.value === "1", injections: inj.results };
+  statusCache = { t: Date.now(), data: result };
+  return result;
 }
 
 // --- SAATLIK OTOMATIK DENETIM ---
