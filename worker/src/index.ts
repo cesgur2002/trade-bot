@@ -95,6 +95,81 @@ const j=await r.json().catch(()=>({}));if(!r.ok){err.textContent=j.error||'Hata.
 ok.textContent='Kaydedildi. Yeni bilgilerle tekrar giriş yapman gerekebilir.';f.reset();}catch{err.textContent='Bağlantı hatası.'}btn.disabled=false;btn.textContent='Kaydet';});
 </script></body></html>`;
 
+const ADMIN_PAGE = `<!DOCTYPE html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin — kullanıcılar</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0a0a0a;--surface:#111111;--surface2:#0d0d0d;--border:#262626;--text:#f0f0f0;--muted:#8f8f8f;--accent:#22c55e;--accent-d:#16a34a;--ok:#22c55e;--danger:#ef4444;--warn:#e8a33d}
+*{box-sizing:border-box;margin:0;padding:0}body{background:var(--bg);color:var(--text);font-family:'Inter',system-ui,sans-serif;padding:28px 18px}
+.wrap{max-width:760px;margin:0 auto}
+h1{font-size:20px;font-weight:600;letter-spacing:-.02em;margin-bottom:4px}
+.sub{font-size:13px;color:var(--muted);margin-bottom:20px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px 22px;margin-bottom:18px}
+label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:500}
+input,select{background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font:inherit;font-size:13px;padding:9px 11px;outline:none}
+input:focus,select:focus{border-color:var(--accent)}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row>div{flex:1;min-width:140px}
+button{padding:9px 14px;background:var(--accent);color:#04120a;border:0;border-radius:8px;font:inherit;font-weight:600;font-size:13px;cursor:pointer}
+button:hover{background:var(--accent-d)}button:disabled{opacity:.6;cursor:wait}
+button.ghost{background:transparent;border:1px solid var(--border);color:var(--text)}
+button.ghost:hover{border-color:var(--accent);color:var(--accent)}
+button.danger{background:transparent;border:1px solid var(--danger);color:var(--danger)}
+button.danger:hover{background:rgba(239,68,68,.12)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:8px 10px;border-bottom:1px solid var(--border)}
+td{padding:10px;border-bottom:1px solid var(--border);vertical-align:middle}
+tr:last-child td{border-bottom:none}
+.mono{font-family:'JetBrains Mono',monospace;font-size:12px}
+.pill{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:600}
+.pill.admin{background:rgba(232,163,61,.15);color:var(--warn)}
+.pill.user{background:rgba(34,197,94,.12);color:var(--accent)}
+.msg{font-size:13px;min-height:18px;margin-top:10px}.msg.err{color:var(--danger)}.msg.ok{color:var(--ok)}
+.back{display:inline-block;margin-top:6px;color:var(--accent);text-decoration:none;font-size:13px}
+.actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+</style></head><body><div class="wrap">
+<h1>Kullanıcı yönetimi</h1><p class="sub">Hesap oluştur, rol ata, şifre sıfırla veya sil.</p>
+<div class="card">
+  <div class="row">
+    <div><label>Kullanıcı adı</label><input id="nu" placeholder="kullanici_adi" autocomplete="off"></div>
+    <div><label>Şifre</label><input id="np" type="password" placeholder="en az 8 karakter" autocomplete="new-password"></div>
+    <div style="max-width:130px"><label>Rol</label><select id="nr"><option value="user">user</option><option value="admin">admin</option></select></div>
+  </div>
+  <div style="margin-top:12px"><button id="addBtn">+ Kullanıcı ekle</button> <span class="msg" id="addMsg"></span></div>
+</div>
+<div class="card">
+  <table><thead><tr><th>Kullanıcı</th><th>Rol</th><th>Kayıt</th><th style="text-align:right">İşlem</th></tr></thead>
+  <tbody id="userRows"><tr><td colspan="4" style="color:var(--muted)">Yükleniyor…</td></tr></tbody></table>
+</div>
+<a class="back" href="/">&larr; Panele dön</a>
+</div><script>
+const $=id=>document.getElementById(id);
+const msg=(el,t,c)=>{el.textContent=t;el.className='msg '+(c||'')};
+async function api(path,method,body){const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},credentials:'include',body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Hata');return j}
+async function load(){
+  try{
+    const d=await api('/api/admin/users','GET');
+    $('userRows').innerHTML=d.users.map(u=>'<tr><td class="mono">'+u.username+(u.username===d.me?' <span style="color:var(--muted);font-size:11px">(sen)</span>':'')+'</td>'+
+      '<td><span class="pill '+u.role+'">'+u.role+'</span></td>'+
+      '<td class="mono" style="color:var(--muted);font-size:11px">'+(u.created_at?new Date(u.created_at*1000).toLocaleDateString('tr-TR'):'—')+'</td>'+
+      '<td><div class="actions">'+
+      '<button class="ghost" onclick="setRole(\\''+u.username+'\\',\\''+(u.role==='admin'?'user':'admin')+'\\')">'+(u.role==='admin'?'user yap':'admin yap')+'</button>'+
+      '<button class="ghost" onclick="resetPw(\\''+u.username+'\\')">Şifre</button>'+
+      '<button class="danger" onclick="delUser(\\''+u.username+'\\')">Sil</button>'+
+      '</div></td></tr>').join('')||'<tr><td colspan="4" style="color:var(--muted)">Kullanıcı yok</td></tr>';
+  }catch(e){$('userRows').innerHTML='<tr><td colspan="4" style="color:var(--danger)">'+e.message+'</td></tr>'}
+}
+$('addBtn').onclick=async()=>{
+  const m=$('addMsg');msg(m,'','');
+  try{await api('/api/admin/users','POST',{username:$('nu').value.trim(),password:$('np').value,role:$('nr').value});
+    $('nu').value='';$('np').value='';msg(m,'Eklendi.','ok');load();
+  }catch(e){msg(m,e.message,'err')}
+};
+async function setRole(u,r){try{await api('/api/admin/role','POST',{username:u,role:r});load()}catch(e){alert(e.message)}}
+async function resetPw(u){const p=prompt(u+' için yeni şifre (en az 8 karakter):');if(!p)return;try{await api('/api/admin/password','POST',{username:u,password:p});alert('Şifre güncellendi.')}catch(e){alert(e.message)}}
+async function delUser(u){if(!confirm(u+' silinsin mi?'))return;try{await api('/api/admin/delete','POST',{username:u});load()}catch(e){alert(e.message)}}
+load();
+</script></body></html>`;
+
 interface BgCfg { style: string; color: string; opacity: number }
 
 const BG_DEFAULT: BgCfg = { style: "wave", color: "#8f8f8f", opacity: 0.8 };
@@ -300,6 +375,79 @@ export default {
       return new Response(ACCOUNT_PAGE, { headers: h });
     }
 
+    // --- Admin paneli (sadece admin) ---
+    if (url.pathname === "/admin") {
+      if (sess.r !== "admin") return Response.redirect(new URL("/", url), 302);
+      const h = new Headers({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store" });
+      return new Response(ADMIN_PAGE, { headers: h });
+    }
+    if (url.pathname.startsWith("/api/admin/")) {
+      const j = (o: object, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json" } });
+      if (sess.r !== "admin") return j({ error: "admin gerekli" }, 403);
+      await env.DB.prepare(`CREATE TABLE IF NOT EXISTS users (
+        username TEXT PRIMARY KEY, pass_sha256 TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user',
+        created_at INTEGER, updated_at INTEGER
+      )`).run();
+
+      if (url.pathname === "/api/admin/users" && request.method === "GET") {
+        const rows = await env.DB.prepare("SELECT username, role, created_at FROM users ORDER BY created_at").all();
+        return j({ users: rows.results, me: sess.u });
+      }
+      if (url.pathname === "/api/admin/users" && request.method === "POST") {
+        let body: any = {};
+        try { body = await request.json(); } catch { /* empty */ }
+        const uname = (body.username || "").toLowerCase().trim();
+        const pw = body.password || "";
+        const role = body.role === "admin" ? "admin" : "user";
+        if (uname.length < 3 || !/^[a-z0-9_.-]+$/.test(uname)) return j({ error: "Geçersiz kullanıcı adı (3+ karakter, a-z 0-9 _ . -)." }, 400);
+        if (pw.length < 8) return j({ error: "Şifre en az 8 karakter." }, 400);
+        const exists = await env.DB.prepare("SELECT 1 FROM users WHERE username = ?").bind(uname).first();
+        if (exists) return j({ error: "Bu kullanıcı adı zaten var." }, 409);
+        await env.DB.prepare("INSERT INTO users (username, pass_sha256, role, created_at, updated_at) VALUES (?,?,?,?,unixepoch())")
+          .bind(uname, await sha256(pw), role).run();
+        return j({ ok: true, username: uname, role });
+      }
+      if (url.pathname === "/api/admin/role" && request.method === "POST") {
+        let body: any = {};
+        try { body = await request.json(); } catch { /* empty */ }
+        const uname = (body.username || "").toLowerCase().trim();
+        const role = body.role === "admin" ? "admin" : "user";
+        if (uname === sess.u && role !== "admin") return j({ error: "Kendi admin yetkini kaldıramazsın." }, 400);
+        const admins = await env.DB.prepare("SELECT COUNT(*) c FROM users WHERE role='admin'").first<{ c: number }>();
+        const target = await env.DB.prepare("SELECT role FROM users WHERE username = ?").bind(uname).first<{ role: string }>();
+        if (!target) return j({ error: "Kullanıcı bulunamadı." }, 404);
+        if (target.role === "admin" && role !== "admin" && (admins?.c ?? 0) <= 1) return j({ error: "Son admin düşürülemez." }, 400);
+        await env.DB.prepare("UPDATE users SET role = ?, updated_at = unixepoch() WHERE username = ?").bind(role, uname).run();
+        return j({ ok: true });
+      }
+      if (url.pathname === "/api/admin/password" && request.method === "POST") {
+        let body: any = {};
+        try { body = await request.json(); } catch { /* empty */ }
+        const uname = (body.username || "").toLowerCase().trim();
+        const pw = body.password || "";
+        if (pw.length < 8) return j({ error: "Şifre en az 8 karakter." }, 400);
+        const r = await env.DB.prepare("UPDATE users SET pass_sha256 = ?, updated_at = unixepoch() WHERE username = ?")
+          .bind(await sha256(pw), uname).run();
+        if (!(r.meta?.changes ?? 0)) return j({ error: "Kullanıcı bulunamadı." }, 404);
+        return j({ ok: true });
+      }
+      if (url.pathname === "/api/admin/delete" && request.method === "POST") {
+        let body: any = {};
+        try { body = await request.json(); } catch { /* empty */ }
+        const uname = (body.username || "").toLowerCase().trim();
+        if (uname === sess.u) return j({ error: "Kendi hesabını silemezsin." }, 400);
+        const target = await env.DB.prepare("SELECT role FROM users WHERE username = ?").bind(uname).first<{ role: string }>();
+        if (!target) return j({ error: "Kullanıcı bulunamadı." }, 404);
+        if (target.role === "admin") {
+          const admins = await env.DB.prepare("SELECT COUNT(*) c FROM users WHERE role='admin'").first<{ c: number }>();
+          if ((admins?.c ?? 0) <= 1) return j({ error: "Son admin silinemez." }, 400);
+        }
+        await env.DB.prepare("DELETE FROM users WHERE username = ?").bind(uname).run();
+        return j({ ok: true });
+      }
+      return j({ error: "not found" }, 404);
+    }
+
     // --- Giris sayfasi arka plan ayarlari (oturumlu) ---
     if (url.pathname === "/api/bg") {
       const j = (o: object, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json" } });
@@ -338,6 +486,10 @@ export default {
     }
 
     // --- API + upstream proxy ---
+    // user rolu: sadece okuma (GET). Yazma/işlem admin'e özel.
+    if (sess.r !== "admin" && request.method !== "GET" && request.method !== "HEAD") {
+      return new Response(JSON.stringify({ error: "admin gerekli" }), { status: 403, headers: { "Content-Type": "application/json" } });
+    }
     if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/ft/")) {
       const upstream = env.UPSTREAM + url.pathname + url.search;
       const headers = new Headers(request.headers);
