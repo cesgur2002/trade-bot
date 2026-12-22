@@ -1653,7 +1653,7 @@ async function refreshCloudBot() {
     const boardEl = document.getElementById('cbBoard');
     if (boardEl && !selectedCloudBot && cloudBotsAll.length) {
       const ranked = [...cloudBotsAll]
-        .map(b => ({ b, pnl: (b.balance || 0) - 1000 }))
+        .map(b => ({ b, pnl: (b.balance || 0) - (b.name && b.name.startsWith('vx') ? 200 : 1000) }))
         .sort((a, b2) => b2.pnl - a.pnl);
       const maxAbs = Math.max(...ranked.map(r => Math.abs(r.pnl)), 1);
       boardEl.innerHTML =
