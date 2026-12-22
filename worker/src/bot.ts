@@ -130,6 +130,29 @@ const GRID_BOTS = [
   { name: "grid_eth", label: "GRID·ETH", pair: "ETHUSDT" },
 ];
 
+// --- ADAY/VARYANT botlar: edge arayisi — kucuk butceyle turnuvada yarisirlar ---
+// Mevcut gostergelerle (ema20/50/200, rsi, atr, donchian, supertrend) yazilmis
+// tek-sinyal stratejileri. $200 baslangic; karantina+leaderboard elemeyi yapar.
+const VAR_WALLET = 200;
+const VARIANTS: { name: string; label: string; fn: SignalFn }[] = [
+  { name: "vx1",  label: "VX·RSI45x",   fn: (ind, i, p, r) => ({ enter: r && ind.rsi[i] > 45 && ind.rsi[p] <= 45 && ind.closes[i] > ind.ema200[i], exit: ind.rsi[i] < 40 || ind.closes[i] < ind.ema200[i] }) },
+  { name: "vx2",  label: "VX·RSI55x",   fn: (ind, i, p, r) => ({ enter: r && ind.rsi[i] > 55 && ind.rsi[p] <= 55 && ind.closes[i] > ind.ema50[i], exit: ind.rsi[i] < 45 || ind.closes[i] < ind.ema50[i] }) },
+  { name: "vx3",  label: "VX·EMA2050",  fn: (ind, i, p) => ({ enter: ind.ema20[i] > ind.ema50[i] && ind.ema20[p] <= ind.ema50[p] && ind.closes[i] > ind.ema200[i], exit: ind.ema20[i] < ind.ema50[i] || ind.closes[i] < ind.ema200[i] }) },
+  { name: "vx4",  label: "VX·DCpure",   fn: (ind, i) => ({ enter: ind.closes[i] > ind.dcUpper[i], exit: ind.closes[i] < ind.dcLower[i] }) },
+  { name: "vx5",  label: "VX·DC+EMA20", fn: (ind, i) => ({ enter: ind.closes[i] > ind.dcUpper[i] && ind.closes[i] > ind.ema20[i], exit: ind.closes[i] < ind.ema20[i] }) },
+  { name: "vx6",  label: "VX·Kelt2.5",  fn: (ind, i, p) => { const b = (x: number) => ind.ema20[x] + 2.5 * ind.atr[x]; return { enter: ind.closes[i] > b(i) && ind.closes[i] > b(p), exit: ind.closes[i] < ind.ema20[i] }; } },
+  { name: "vx7",  label: "VX·Kelt3",    fn: (ind, i, p) => { const b = (x: number) => ind.ema20[x] + 3.0 * ind.atr[x]; return { enter: ind.closes[i] > b(i) && ind.closes[i] > b(p), exit: ind.closes[i] < ind.ema20[i] }; } },
+  { name: "vx8",  label: "VX·ST+RSI",   fn: (ind, i, p) => ({ enter: ind.stUp[i] && !ind.stUp[p] && ind.rsi[i] > 50, exit: (!ind.stUp[i] && ind.stUp[p]) || ind.rsi[i] < 40 }) },
+  { name: "vx9",  label: "VX·Pullback", fn: (ind, i, p, r) => ({ enter: r && ind.closes[i] > ind.ema200[i] && ind.rsi[i] > 45 && ind.rsi[p] <= 45, exit: ind.rsi[i] < 35 || ind.closes[i] < ind.ema200[i] }) },
+  { name: "vx10", label: "VX·StrongTr", fn: (ind, i, p, r) => ({ enter: r && ind.ema20[i] > ind.ema50[i] && ind.ema50[i] > ind.ema200[i] && ind.rsi[i] > 55, exit: ind.rsi[i] < 45 || ind.ema50[i] < ind.ema200[i] }) },
+  { name: "vx11", label: "VX·Mom1.5A",  fn: (ind, i, p, r) => ({ enter: r && ind.closes[i] > ind.closes[p] + 1.5 * ind.atr[i], exit: ind.closes[i] < ind.ema20[i] }) },
+  { name: "vx12", label: "VX·Mom3A",    fn: (ind, i, p, r) => ({ enter: r && ind.closes[i] > ind.closes[p] + 3 * ind.atr[i], exit: ind.closes[i] < ind.ema20[i] || ind.rsi[i] < 40 }) },
+  { name: "vx13", label: "VX·LowVolTr", fn: (ind, i, p, r) => ({ enter: r && ind.closes[i] > ind.ema200[i] && ind.atr[i] / ind.closes[i] < 0.02 && ind.rsi[i] > 50 && ind.rsi[p] <= 50, exit: ind.closes[i] < ind.ema200[i] || ind.rsi[i] < 40 }) },
+  { name: "vx14", label: "VX·EMA50x",   fn: (ind, i, p, r) => ({ enter: r && ind.ema50[i] > ind.ema200[i] && ind.ema50[p] <= ind.ema200[p] && ind.rsi[i] > 50, exit: ind.ema50[i] < ind.ema200[i] || ind.rsi[i] < 40 }) },
+  { name: "vx15", label: "VX·RSI60",    fn: (ind, i, p, r) => ({ enter: r && ind.rsi[i] > 60 && ind.rsi[p] <= 60 && ind.closes[i] > ind.ema200[i], exit: ind.rsi[i] < 50 || ind.closes[i] < ind.ema200[i] }) },
+  { name: "vx16", label: "VX·DC+Trnd",  fn: (ind, i) => ({ enter: ind.closes[i] > ind.dcUpper[i] && ind.ema20[i] > ind.ema50[i], exit: ind.closes[i] < ind.dcLower[i] || ind.ema20[i] < ind.ema50[i] }) },
+];
+
 // 6 tek + tum kombinasyonlar (2'li..6'li) = 62 bot
 // members: BASE indeksleri; sinyal = cogululuk (esik = floor(k/2)+1)
 const STRATEGIES: StratDef[] = [];
@@ -191,9 +214,9 @@ async function ensureTables(db: D1Database) {
     bot TEXT, pair TEXT, side TEXT, price REAL, reason TEXT, ts INTEGER,
     resolved INTEGER NOT NULL DEFAULT 0, ret REAL
   )`).run();
-  for (const s of [...STRATEGIES, ...SHORT_BASE.map(b => ({ name: b.name })), ...GRID_BOTS]) {
+  for (const s of [...STRATEGIES, ...SHORT_BASE.map(b => ({ name: b.name })), ...GRID_BOTS, ...VARIANTS]) {
     await db.prepare("INSERT OR IGNORE INTO mb_wallet (bot, balance) VALUES (?, ?)")
-      .bind(s.name, WALLET_START).run();
+      .bind(s.name, s.name.startsWith("vx") ? VAR_WALLET : WALLET_START).run();
   }
   // peak_price kolonu yoksa ekle (eski DB'ler icin)
   try { await db.prepare("ALTER TABLE mb_positions ADD COLUMN peak_price REAL NOT NULL DEFAULT 0").run(); } catch {}
@@ -751,6 +774,93 @@ export async function runBot(env: BotEnv): Promise<string> {
       .bind(sb.name, now, bal).run();
   }
 
+  // --- ADAY/VARYANT botlar: kucuk butceyle edge turnuvasi (sadece long, boğa rejiminde) ---
+  for (const vb of VARIANTS) {
+    for (const [sym, data] of pairData) {
+      try {
+        const { ind, candles } = data;
+        const n = candles.length, i = n - 2, p = i - 1;
+        const { price, ts } = data;
+        const cur = vb.fn(ind, i, p, regimeOk);
+        const prv = vb.fn(ind, p, p - 1, regimeOk);
+        const sig = { enter: cur.enter && !prv.enter, exit: cur.exit && !prv.exit };
+
+        const pkey = `${vb.name}|${sym}`;
+        const state = posMap.get(pkey) ?? flatPos(vb.name, sym);
+        if (state.last_ts >= ts) continue;
+
+        const slHit = state.position === "long" && state.entry_price > 0
+          && (state.entry_price - price) / state.entry_price >= STOPLOSS;
+        const peak = state.peak_price || state.entry_price;
+        const trailHit = state.position === "long" && peak > state.entry_price * (1 + TRAIL_ACT)
+          && price < peak * (1 - TRAIL);
+        const timeExit = state.position === "long" && (state.entry_ts ?? 0) > 0
+          && ts - (state.entry_ts ?? 0) > 21 * 24 * 3600 * 1000;
+
+        const canEnter = regimeOk && !ddHalt && (openCount.get(vb.name) ?? 0) < MAX_POS
+          && (state.cooldown_until ?? 0) <= ts && (pairNotional.get(sym) ?? 0) < pairCap && stakeMul(vb.name) > 0;
+        if (sig.enter && state.position === "flat" && !canEnter) {
+          const reason = !regimeOk ? "regime" : ddHalt ? "dd_halt"
+            : (openCount.get(vb.name) ?? 0) >= MAX_POS ? "max_pos"
+            : (state.cooldown_until ?? 0) > ts ? "cooldown"
+            : (pairNotional.get(sym) ?? 0) >= pairCap ? "pair_cap"
+            : stakeMul(vb.name) <= 0 ? (quar.has(vb.name) ? "karantina" : "volatilite") : "bilinmeyen";
+          await logMiss(env, vb.name, sym, "long", price, reason);
+        }
+
+        if (sig.enter && state.position === "flat" && canEnter) {
+          const bal = walMap.get(vb.name) ?? VAR_WALLET;
+          const dynStake = Math.round(Math.min(Math.max(bal * STAKE_PCT, STAKE_MIN), STAKE_MAX) * stakeMul(vb.name));
+          const use = Math.min(dynStake, bal);
+          if (use <= 0) { if (stakeMul(vb.name) > 0) log.push(`${vb.name}/${sym}: bakiye yok`); continue; }
+          const amount = (use * (1 - FEE)) / price;
+          const cost = amount * price;
+          walMap.set(vb.name, bal - cost);
+          const ns = { ...state, position: "long", entry_price: price, amount, entry_cost: cost, last_ts: ts, last_price: price, peak_price: price, entry_ts: ts, cooldown_until: 0 };
+          posMap.set(pkey, ns);
+          openCount.set(vb.name, (openCount.get(vb.name) ?? 0) + 1);
+          pairNotional.set(sym, (pairNotional.get(sym) ?? 0) + cost);
+          await savePos(env.DB, ns);
+          await setWallet(env.DB, vb.name, bal - cost);
+          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
+            .bind(vb.name, sym, "BUY", price, amount, 0, ts, price, regimeTag).run();
+          await tg(env, `🟢 [${vb.label}] BUY ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} — ${vb.name} bot`);
+          log.push(`${vb.name}/${sym}: BUY @ ${price.toFixed(2)}`);
+        } else if ((sig.exit || slHit || trailHit || timeExit || !regimeOk) && state.position === "long") {
+          const gross = state.amount * price;
+          const net = gross * (1 - FEE);
+          const pnl = net - state.entry_cost;
+          const bal = walMap.get(vb.name) ?? VAR_WALLET;
+          walMap.set(vb.name, bal + net);
+          const ns = { ...state, position: "flat", entry_price: 0, amount: 0, entry_cost: 0, last_ts: ts, last_price: price, peak_price: 0, cooldown_until: ts + 2 * H4, entry_ts: 0 };
+          posMap.set(pkey, ns);
+          openCount.set(vb.name, Math.max(0, (openCount.get(vb.name) ?? 1) - 1));
+          await savePos(env.DB, ns);
+          await setWallet(env.DB, vb.name, bal + net);
+          await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")
+            .bind(vb.name, sym, "SELL", price, state.amount, pnl, ts, state.entry_price, regimeTag).run();
+          const pct = ((price - state.entry_price) / state.entry_price * 100).toFixed(2);
+          const sgn = pnl >= 0 ? "+" : "";
+          let reason = "exit signal";
+          if (!regimeOk) reason = "🔄 REJİM→AYI";
+          else if (timeExit && !sig.exit && !slHit && !trailHit) reason = "⏰ TIME EXIT";
+          else if (trailHit && !sig.exit && !slHit) reason = "📈 TRAILING STOP";
+          else if (slHit && !sig.exit) reason = "⛔ STOPLOSS";
+          await tg(env, `${pnl >= 0 ? "🟢" : "🔴"} [${vb.label}] SELL ${sym.replace("USDT", "/USDT")} @ ${price.toFixed(4)} (${sgn}${pct}%) — ${reason} · PnL: ${sgn}${pnl.toFixed(2)} USDT`);
+          log.push(`${vb.name}/${sym}: SELL(${reason}) pnl=${pnl.toFixed(2)}`);
+        } else if (state.position === "long") {
+          posMap.set(pkey, { ...state, last_price: price, peak_price: Math.max(peak, price), entry_ts: state.entry_ts || state.last_ts || ts });
+          dirtyPos.add(pkey);
+        }
+      } catch (e) {
+        log.push(`${vb.name}/${sym}: HATA ${e}`);
+      }
+    }
+    const bal = walMap.get(vb.name) ?? VAR_WALLET;
+    await env.DB.prepare("INSERT OR REPLACE INTO mb_equity (bot, ts, balance) VALUES (?,?,?)")
+      .bind(vb.name, now, bal).run();
+  }
+
   // --- GRID botlar: kademe al/sat, sadece pair uptrendde calisir ---
   const gridRows = await env.DB.prepare("SELECT * FROM mb_grid").all<any>();
   const gridMap = new Map<string, any>();
@@ -848,6 +958,7 @@ export async function botStatus(env: BotEnv) {
     ...STRATEGIES,
     ...SHORT_BASE.map(s => ({ name: s.name, label: s.label, members: [] as number[] })),
     ...GRID_BOTS.map(g => ({ name: g.name, label: g.label, members: [] as number[] })),
+    ...VARIANTS.map(v => ({ name: v.name, label: v.label, members: [] as number[] })),
   ];
   // CPU fix: pozisyonlari+cuzdanlari toplu cek (eskiden bot basina 20+ sorgu = 1300+ sorgu → 1101)
   const posAll = await env.DB.prepare("SELECT * FROM mb_positions").all<PosRow>();
