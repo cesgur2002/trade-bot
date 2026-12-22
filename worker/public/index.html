@@ -620,6 +620,7 @@
                   <button class="tab active" data-range="all">All</button>
                   <button class="tab" data-range="7d">7D</button>
                   <button class="tab" data-range="24h">24H</button>
+                  <input type="date" id="chartDate" title="Tarih sec → o gunun saatlik grafigi" style="background:#0d1117;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:11px;padding:4px 6px;margin-left:6px">
                 </div>
               </div>
             </div>
@@ -1439,9 +1440,22 @@ document.querySelectorAll('.tabs [data-range]').forEach(btn => {
   btn.addEventListener('click', () => {
     chartRange = btn.dataset.range;
     chartZoomDay = 0; // aralik degisince zoom sifirlanir
+    const cd = document.getElementById('chartDate');
+    if (cd) cd.value = '';
     document.querySelectorAll('.tabs [data-range]').forEach(b => b.classList.toggle('active', b === btn));
     drawChart();
   });
+});
+
+/* Tarih secici: gunun saatlik grafigini goster */
+const chartDateInput = document.getElementById('chartDate');
+if (chartDateInput) chartDateInput.addEventListener('change', () => {
+  if (!chartDateInput.value) { chartZoomDay = 0; drawChart(); return; }
+  const [y, m, d] = chartDateInput.value.split('-').map(Number);
+  chartZoomDay = new Date(y, m - 1, d).getTime();
+  chartRange = 'all'; // tum gecmis uzerinden o gunu bul
+  document.querySelectorAll('.tabs [data-range]').forEach(b => b.classList.toggle('active', b.dataset.range === 'all'));
+  drawChart();
 });
 
 /* Chart hover tooltip */
@@ -1479,6 +1493,13 @@ document.querySelectorAll('.tabs [data-range]').forEach(btn => {
     const d = new Date(t);
     const day0 = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
     chartZoomDay = (chartZoomDay === day0) ? 0 : day0; // ayni gune tekrar tik = geri
+    const cd = document.getElementById('chartDate');
+    if (cd) {
+      if (chartZoomDay) {
+        const dd = new Date(chartZoomDay);
+        cd.value = `${dd.getFullYear()}-${String(dd.getMonth() + 1).padStart(2, '0')}-${String(dd.getDate()).padStart(2, '0')}`;
+      } else cd.value = '';
+    }
     drawChart();
   });
   wrap.addEventListener('mouseleave', () => tt.classList.remove('show'));
