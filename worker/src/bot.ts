@@ -797,13 +797,13 @@ export async function runBot(env: BotEnv): Promise<string> {
         const timeExit = state.position === "long" && (state.entry_ts ?? 0) > 0
           && ts - (state.entry_ts ?? 0) > 21 * 24 * 3600 * 1000;
 
+        // adaylar pair_cap'i paylasmaz — kucuk stake'ler, ayri risk havuzu
         const canEnter = regimeOk && !ddHalt && (openCount.get(vb.name) ?? 0) < MAX_POS
-          && (state.cooldown_until ?? 0) <= ts && (pairNotional.get(sym) ?? 0) < pairCap && stakeMul(vb.name) > 0;
+          && (state.cooldown_until ?? 0) <= ts && stakeMul(vb.name) > 0;
         if (sig.enter && state.position === "flat" && !canEnter) {
           const reason = !regimeOk ? "regime" : ddHalt ? "dd_halt"
             : (openCount.get(vb.name) ?? 0) >= MAX_POS ? "max_pos"
             : (state.cooldown_until ?? 0) > ts ? "cooldown"
-            : (pairNotional.get(sym) ?? 0) >= pairCap ? "pair_cap"
             : stakeMul(vb.name) <= 0 ? (quar.has(vb.name) ? "karantina" : "volatilite") : "bilinmeyen";
           await logMiss(env, vb.name, sym, "long", price, reason);
         }
@@ -819,7 +819,6 @@ export async function runBot(env: BotEnv): Promise<string> {
           const ns = { ...state, position: "long", entry_price: price, amount, entry_cost: cost, last_ts: ts, last_price: price, peak_price: price, entry_ts: ts, cooldown_until: 0 };
           posMap.set(pkey, ns);
           openCount.set(vb.name, (openCount.get(vb.name) ?? 0) + 1);
-          pairNotional.set(sym, (pairNotional.get(sym) ?? 0) + cost);
           await savePos(env.DB, ns);
           await setWallet(env.DB, vb.name, bal - cost);
           await env.DB.prepare("INSERT INTO mb_trades (bot, pair, side, price, amount, pnl, ts, entry_price, regime) VALUES (?,?,?,?,?,?,?,?,?)")

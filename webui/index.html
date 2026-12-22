@@ -275,7 +275,7 @@
   .cb-kv{display:flex;flex-wrap:wrap;padding:6px 16px 14px}
   .cb-kv .kv-row{flex:1 1 170px;border-bottom:none;padding:7px 10px;background:#12161f;border-radius:8px;margin:3px}
   .cb-kv .kv-row .k{font-size:10px;letter-spacing:.06em;text-transform:uppercase}
-  .cb-bottom{display:grid;grid-template-columns:2fr 1fr;gap:0 16px;padding:0 16px 14px}
+  .cb-bottom{display:grid;grid-template-columns:2fr 1fr 1fr;gap:0 16px;padding:0 16px 14px}
   .cb-bottom>div{min-width:0;padding-bottom:8px}
   .cb-head{display:flex;align-items:flex-end;gap:26px;padding:2px 16px 14px;flex-wrap:wrap}
   .cb-select{background:#0d1117;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;padding:8px 10px;min-width:210px}
@@ -683,6 +683,7 @@
           <div class="cb-bottom">
             <div id="cbBoard"></div>
             <div id="cbPairPnl"></div>
+            <div id="cbCand"></div>
           </div>
         </div>
 
@@ -1649,11 +1650,13 @@ async function refreshCloudBot() {
         : `${bots.length} bot aktif — sinyal bekleniyor`;
     }
 
-    // --- lider tablosu: tum botlar pnl'e gore sirali ---
+    // --- lider tablosu: ana botlar (vx adaylari ayri) ---
+    const isVar = b => b.name && b.name.startsWith('vx');
     const boardEl = document.getElementById('cbBoard');
-    if (boardEl && !selectedCloudBot && cloudBotsAll.length) {
-      const ranked = [...cloudBotsAll]
-        .map(b => ({ b, pnl: (b.balance || 0) - (b.name && b.name.startsWith('vx') ? 200 : 1000) }))
+    const mainBots = cloudBotsAll.filter(b => !isVar(b));
+    if (boardEl && !selectedCloudBot && mainBots.length) {
+      const ranked = [...mainBots]
+        .map(b => ({ b, pnl: (b.balance || 0) - 1000 }))
         .sort((a, b2) => b2.pnl - a.pnl);
       const maxAbs = Math.max(...ranked.map(r => Math.abs(r.pnl)), 1);
       boardEl.innerHTML =
@@ -1673,6 +1676,32 @@ async function refreshCloudBot() {
         (ranked.length > 10 ? `<div style="font-size:10px;color:var(--text-3);margin-top:4px">+${ranked.length - 10} bot daha</div>` : '');
     } else if (boardEl && selectedCloudBot) {
       boardEl.innerHTML = '';
+    }
+
+    // --- aday botlar: edge arayisi, ayri takip (ilk 8) ---
+    const candEl = document.getElementById('cbCand');
+    if (candEl) {
+      const vars = cloudBotsAll.filter(isVar);
+      if (vars.length) {
+        const cr = vars.map(b => ({ b, pnl: (b.balance || 0) - 200 }))
+          .sort((a, b2) => b2.pnl - a.pnl).slice(0, 8);
+        const cmax = Math.max(...cr.map(r => Math.abs(r.pnl)), 1);
+        candEl.innerHTML =
+          `<div style="font-size:10px;letter-spacing:.08em;color:var(--text-3);margin-bottom:6px">ADAY · EDGE ARAYIŞI</div>` +
+          cr.map((r, i) => {
+            const pct = r.pnl / cmax * 100;
+            const col = r.pnl >= 0 ? '#00d68f' : '#ff5c6c';
+            return `<div style="display:flex;align-items:center;gap:8px;font-size:11px;margin-bottom:3px">
+              <span style="width:18px;color:var(--text-3)">${i + 1}</span>
+              <span style="width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${r.b.label || r.b.name}">${r.b.label || r.b.name}</span>
+              <div style="flex:1;height:4px;background:#1e2533;border-radius:2px;overflow:hidden">
+                <div style="height:100%;width:${Math.abs(pct).toFixed(1)}%;background:${col};${r.pnl < 0 ? 'margin-left:auto' : ''}"></div>
+              </div>
+              <span style="width:64px;text-align:right;color:${col};font-weight:600">${r.pnl >= 0 ? '+' : ''}${r.pnl.toFixed(0)}</span>
+            </div>`;
+          }).join('') +
+          `<div style="font-size:10px;color:var(--text-3);margin-top:4px">$200 start · ${vars.length} aday</div>`;
+      } else candEl.innerHTML = '';
     }
 
     // --- pair performans tablosu: hangi pair'ler kazandiriyor ---
