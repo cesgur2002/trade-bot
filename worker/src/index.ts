@@ -327,7 +327,7 @@ export default {
       if (request.method !== "GET") return j({ error: "method" }, 405);
       const sess = await checkSession(env, cookieToken(request));
       if (!sess) return j({ error: "unauthorized" }, 401);
-      return j(await botStatus(env));
+      return j(await botStatus(env, url.searchParams.get("bot") || undefined));
     }
     if (url.pathname === "/api/bot/run") {
       const j = (o: object, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json" } });

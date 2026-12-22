@@ -557,6 +557,19 @@ export async function runBot(env: BotEnv): Promise<string> {
       openCount.set(r.bot, (openCount.get(r.bot) ?? 0) + 1);
   }
 
+  // equity = cuzdan + acik pozisyonlarin gerceklesmemis PnL'i
+  // (yoksa acik kazanan pozisyonlar grafikte gorunmez, "duz cizgi" sorunu)
+  const unrealized = (bot: string): number => {
+    let u = 0;
+    for (const r of posMap.values()) {
+      if (r.bot !== bot || r.position === "flat" || !(r.last_price > 0) || r.entry_price <= 0) continue;
+      u += r.position === "long"
+        ? r.amount * (r.last_price - r.entry_price)
+        : r.amount * (r.entry_price - r.last_price);
+    }
+    return u;
+  };
+
   // --- portfoy drawdown korumasi: equity zirvenin %15 altina inerse long/grid girisleri durur ---
   // (short'lar serbest — zaten dususe karsi koruma gorevi goruyor)
   let ddHalt = false;
@@ -685,8 +698,8 @@ export async function runBot(env: BotEnv): Promise<string> {
         log.push(`${strat.name}/${sym}: HATA ${e}`);
       }
     }
-    // equity snapshot
-    const bal = walMap.get(strat.name) ?? WALLET_START;
+    // equity snapshot (cuzdan + acik pozisyon PnL'i)
+    const bal = (walMap.get(strat.name) ?? WALLET_START) + unrealized(strat.name);
     await env.DB.prepare("INSERT OR REPLACE INTO mb_equity (bot, ts, balance) VALUES (?,?,?)")
       .bind(strat.name, now, bal).run();
   }
@@ -783,7 +796,7 @@ export async function runBot(env: BotEnv): Promise<string> {
         log.push(`${sb.name}/${sym}: HATA ${e}`);
       }
     }
-    const bal = walMap.get(sb.name) ?? WALLET_START;
+    const bal = (walMap.get(sb.name) ?? WALLET_START) + unrealized(sb.name);
     await env.DB.prepare("INSERT OR REPLACE INTO mb_equity (bot, ts, balance) VALUES (?,?,?)")
       .bind(sb.name, now, bal).run();
   }
@@ -869,7 +882,7 @@ export async function runBot(env: BotEnv): Promise<string> {
         log.push(`${vb.name}/${sym}: HATA ${e}`);
       }
     }
-    const bal = walMap.get(vb.name) ?? VAR_WALLET;
+    const bal = (walMap.get(vb.name) ?? VAR_WALLET) + unrealized(vb.name);
     await env.DB.prepare("INSERT OR REPLACE INTO mb_equity (bot, ts, balance) VALUES (?,?,?)")
       .bind(vb.name, now, bal).run();
   }
@@ -881,7 +894,11 @@ export async function runBot(env: BotEnv): Promise<string> {
   for (const gb of GRID_BOTS) {
     // pair bu shard'da islenmese bile equity yazilsin (yoksa grafik toplami eksik bot sayar)
     const writeEq = async () => {
-      const bal = walMap.get(gb.name) ?? WALLET_START;
+      let bal = walMap.get(gb.name) ?? WALLET_START;
+      // eldeki coin'in piyasa degerini de say (unrealized)
+      const g = gridMap.get(`${gb.name}|${gb.pair}`);
+      const px = data?.price ?? g?.buy_price ?? 0;
+      if (g && g.coin > 0 && px > 0) bal += g.coin * px - g.cost;
       await env.DB.prepare("INSERT OR REPLACE INTO mb_equity (bot, ts, balance) VALUES (?,?,?)")
         .bind(gb.name, now, bal).run();
     };
@@ -963,10 +980,12 @@ export async function runBot(env: BotEnv): Promise<string> {
   return log.join(" | ") || "sinyal yok";
 }
 
-let statusCache: { t: number; data: any } | null = null;
-export async function botStatus(env: BotEnv) {
+const statusCache = new Map<string, { t: number; data: any }>();
+export async function botStatus(env: BotEnv, onlyBot?: string) {
   // UI 30sn'de bir cagiriyor; 15sn cache ile D1 yuku yarıya iner
-  if (statusCache && Date.now() - statusCache.t < 15000) return statusCache.data;
+  const ckey = onlyBot || "all";
+  const cached = statusCache.get(ckey);
+  if (cached && Date.now() - cached.t < 15000) return cached.data;
   await ensureTables(env.DB);
   const pairs = (env.BOT_PAIRS || "BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT").split(",");
   const ALL_BOTS = [
@@ -974,7 +993,7 @@ export async function botStatus(env: BotEnv) {
     ...SHORT_BASE.map(s => ({ name: s.name, label: s.label, members: [] as number[] })),
     ...GRID_BOTS.map(g => ({ name: g.name, label: g.label, members: [] as number[] })),
     ...VARIANTS.map(v => ({ name: v.name, label: v.label, members: [] as number[] })),
-  ];
+  ].filter(b => !onlyBot || b.name === onlyBot);
   // CPU fix: pozisyonlari+cuzdanlari toplu cek (eskiden bot basina 20+ sorgu = 1300+ sorgu → 1101)
   const posAll = await env.DB.prepare("SELECT * FROM mb_positions").all<PosRow>();
   const posMap = new Map<string, PosRow>();
@@ -989,7 +1008,7 @@ export async function botStatus(env: BotEnv) {
     const states = pairs.map(p => posMap.get(`${strat.name}|${p}`) ?? flatPos(strat.name, p));
     const [trades, equity] = await Promise.all([
       env.DB.prepare("SELECT * FROM mb_trades WHERE bot=? ORDER BY ts DESC LIMIT 60").bind(strat.name).all(),
-      env.DB.prepare("SELECT ts, balance FROM mb_equity WHERE bot=? ORDER BY ts DESC LIMIT 1500").bind(strat.name).all(),
+      env.DB.prepare(`SELECT ts, balance FROM mb_equity WHERE bot=? ORDER BY ts DESC LIMIT ${onlyBot ? 20000 : 1500}`).bind(strat.name).all(),
     ]);
     equity.results.reverse(); // eskiden->yeni sira (DESC limit yeni kayitlari korur)
     return {
@@ -1013,7 +1032,7 @@ export async function botStatus(env: BotEnv) {
   const inj = await env.DB.prepare("SELECT ts, amount FROM mb_inject ORDER BY ts").all<{ ts: number; amount: number }>();
   const result = { bots, last_run: lastRun?.value || null, pair_pnl: pairPnl.results,
     regime: regime?.value || null, dd_halt: dd?.value === "1", injections: inj.results };
-  statusCache = { t: Date.now(), data: result };
+  statusCache.set(ckey, { t: Date.now(), data: result });
   return result;
 }
 

@@ -277,6 +277,7 @@
   .cb-kv .kv-row .k{font-size:10px;letter-spacing:.06em;text-transform:uppercase}
   .cb-bottom{display:grid;grid-template-columns:2fr 1fr 1fr;gap:0 16px;padding:0 16px 14px}
   .cb-bottom>div{min-width:0;padding-bottom:8px}
+  .cb-bottom>div+div{border-left:1px solid var(--border);padding-left:16px}
   .cb-head{display:flex;align-items:flex-end;gap:26px;padding:2px 16px 14px;flex-wrap:wrap}
   .cb-select{background:#0d1117;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;padding:8px 10px;min-width:210px}
   .cb-metric .lbl{font-size:9.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-3);margin-bottom:4px}
@@ -1511,11 +1512,19 @@ let selectedCloudBot = null;
 
 async function refreshCloudBot() {
   try {
-    const res = await apiFetch('/api/bot/status');
+    const res = await apiFetch('/api/bot/status' + (selectedCloudBot ? '?bot=' + encodeURIComponent(selectedCloudBot) : ''));
     if (!res.ok) return;
     const d = await res.json();
     cloudBotOk = true;
-    cloudBotsAll = d.bots || [];
+    if (selectedCloudBot && (d.bots || []).length) {
+      // tek bot detayi: tam listeyi ezme, sadece o botu guncelle
+      for (const nb of d.bots) {
+        const ix = cloudBotsAll.findIndex(b => b.name === nb.name);
+        if (ix >= 0) cloudBotsAll[ix] = nb; else cloudBotsAll.push(nb);
+      }
+    } else {
+      cloudBotsAll = d.bots || [];
+    }
 
     // bot secici (bir kez doldur)
     const sel = document.getElementById('botSelect');
