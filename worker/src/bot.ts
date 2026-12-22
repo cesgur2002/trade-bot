@@ -1214,3 +1214,67 @@ export async function dailyReport(env: BotEnv): Promise<string> {
   await tg(env, msg);
   return `daily: ${n} islem, pnl=${pnl.toFixed(2)}, miss=${missRows.results.length}`;
 }
+
+// --- HAFTALIK TELEGRAM RAPORU (Pazar 11:00 TRT = 08:00 UTC, haftada 1 kez) ---
+export async function weeklyReport(env: BotEnv): Promise<string> {
+  await ensureTables(env.DB);
+  const nowD = new Date();
+  if (nowD.getUTCDay() !== 0 || nowD.getUTCHours() !== 8) return "weekly: skip";
+  const key = nowD.toISOString().slice(0, 10);
+  const last = await env.DB.prepare("SELECT value FROM settings WHERE key='last_weekly'").first<{ value: string }>();
+  if (last?.value === key) return "weekly: skip";
+  await env.DB.prepare("INSERT INTO settings (key,value) VALUES('last_weekly',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    .bind(key).run();
+
+  const since = Date.now() - 7 * 24 * 3600 * 1000;
+  const tr = await env.DB.prepare(
+    "SELECT bot, ts, pnl FROM mb_trades WHERE ts > ? AND side IN ('SELL','COVER') AND pnl != 0"
+  ).bind(since).all<{ bot: string; ts: number; pnl: number }>();
+
+  // gun bazli en iyi bot + haftalik toplam
+  const dayBest = new Map<string, { bot: string; pnl: number }>();
+  const dayBot = new Map<string, Map<string, number>>();
+  const wk = new Map<string, { pnl: number; n: number }>();
+  let totalPnl = 0;
+  for (const t of tr.results) {
+    const d = new Date(t.ts).toISOString().slice(0, 10);
+    if (!dayBot.has(d)) dayBot.set(d, new Map());
+    const dm = dayBot.get(d)!;
+    dm.set(t.bot, (dm.get(t.bot) ?? 0) + (t.pnl || 0));
+    const w = wk.get(t.bot) ?? { pnl: 0, n: 0 };
+    w.pnl += t.pnl || 0; w.n++;
+    wk.set(t.bot, w);
+    totalPnl += t.pnl || 0;
+  }
+  for (const [d, dm] of dayBot) {
+    let best: { bot: string; pnl: number } | null = null;
+    for (const [b, p] of dm) if (!best || p > best.pnl) best = { bot: b, pnl: p };
+    if (best) dayBest.set(d, best);
+  }
+  const bestCount = new Map<string, number>();
+  for (const b of dayBest.values()) bestCount.set(b.bot, (bestCount.get(b.bot) ?? 0) + 1);
+
+  const labelOf = new Map<string, string>();
+  for (const s of STRATEGIES) labelOf.set(s.name, s.label);
+  for (const s of SHORT_BASE) labelOf.set(s.name, s.label);
+  for (const g of GRID_BOTS) labelOf.set(g.name, g.label);
+  for (const v of VARIANTS) labelOf.set(v.name, v.label);
+  const nm = (b: string) => labelOf.get(b) ?? b;
+
+  const sgn = (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}`;
+  const lines: string[] = [`📅 HAFTA RAPORU — ${key}`];
+  lines.push(`Kapanış: ${tr.results.length} işlem · PnL: ${sgn(totalPnl)} USDT`);
+  if (bestCount.size) {
+    lines.push("", "🏆 Günün birincisi:");
+    for (const [b, c] of [...bestCount.entries()].sort((a, b2) => b2[1] - a[1]).slice(0, 5))
+      lines.push(`  ${nm(b)} — ${c} gün`);
+  }
+  const top5 = [...wk.entries()].sort((a, b) => b[1].pnl - a[1].pnl).slice(0, 5);
+  if (top5.length) {
+    lines.push("", "💰 Haftalık PnL — İlk 5:");
+    top5.forEach(([b, w], i) => lines.push(`  ${i + 1}. ${nm(b)}  ${sgn(w.pnl)} USDT  (${w.n} işlem)`));
+  }
+  const msg = lines.join("\n");
+  await tg(env, msg);
+  return `weekly: ${tr.results.length} kapanis, pnl=${totalPnl.toFixed(2)}`;
+}
