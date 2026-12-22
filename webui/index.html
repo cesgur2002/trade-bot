@@ -629,7 +629,7 @@
                   <button class="tab active" data-range="all">All</button>
                   <button class="tab" data-range="7d">7D</button>
                   <button class="tab" data-range="24h">24H</button>
-                  <input type="date" id="chartDate" class="tab-date" title="Tarih sec → o gunun saatlik grafigi">
+                  <input type="text" id="chartDate" class="tab-date" placeholder="GG.AA.YYYY" maxlength="10" title="Tarih yaz → o gunun saatlik grafigi">
                 </div>
               </div>
             </div>
@@ -1456,16 +1456,38 @@ document.querySelectorAll('.tabs [data-range]').forEach(btn => {
   });
 });
 
-/* Tarih secici: gunun saatlik grafigini goster */
+/* Tarih secici: gunun saatlik grafigini goster (GG.AA.YYYY / YYYY-AA-GG) */
 const chartDateInput = document.getElementById('chartDate');
-if (chartDateInput) chartDateInput.addEventListener('change', () => {
-  if (!chartDateInput.value) { chartZoomDay = 0; drawChart(); return; }
-  const [y, m, d] = chartDateInput.value.split('-').map(Number);
-  chartZoomDay = new Date(y, m - 1, d).getTime();
-  chartRange = 'all'; // tum gecmis uzerinden o gunu bul
-  document.querySelectorAll('.tabs [data-range]').forEach(b => b.classList.toggle('active', b.dataset.range === 'all'));
-  drawChart();
-});
+function parseChartDate(str) {
+  if (!str) return 0;
+  str = str.trim();
+  let y, m, d;
+  let mm = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);           // 2026-12-22
+  if (mm) { y = +mm[1]; m = +mm[2]; d = +mm[3]; }
+  else {
+    mm = str.match(/^(\d{1,2})[./](\d{1,2})[./](\d{2,4})/);    // 22.12.2026 / 22/12/26
+    if (!mm) return -1;
+    d = +mm[1]; m = +mm[2]; y = +mm[3];
+    if (y < 100) y += 2000;
+  }
+  const dt = new Date(y, m - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return -1;
+  return dt.getTime();
+}
+if (chartDateInput) {
+  const applyDate = () => {
+    const v = parseChartDate(chartDateInput.value);
+    if (v === 0) { chartZoomDay = 0; drawChart(); return; }
+    if (v === -1) { chartDateInput.style.borderColor = '#ff4d6d'; return; }
+    chartDateInput.style.borderColor = '';
+    chartZoomDay = v;
+    chartRange = 'all';
+    document.querySelectorAll('.tabs [data-range]').forEach(b => b.classList.toggle('active', b.dataset.range === 'all'));
+    drawChart();
+  };
+  chartDateInput.addEventListener('change', applyDate);
+  chartDateInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyDate(); chartDateInput.blur(); } });
+}
 
 /* Chart hover tooltip */
 (function setupChartHover() {
