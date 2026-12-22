@@ -1006,6 +1006,14 @@ export async function botStatus(env: BotEnv, onlyBot?: string) {
   // paralel: 83 bot x 2 sorgu sirayla ~166 roundtrip suruyordu
   const perBot = await Promise.all(ALL_BOTS.map(async (strat) => {
     const states = pairs.map(p => posMap.get(`${strat.name}|${p}`) ?? flatPos(strat.name, p));
+    // acik pozisyonlarin unrealized PnL'i — leaderboard'da gorunsun
+    let unrealized = 0;
+    for (const r of posMap.values()) {
+      if (r.bot !== strat.name || r.position === "flat" || !(r.last_price > 0) || r.entry_price <= 0) continue;
+      unrealized += r.position === "long"
+        ? r.amount * (r.last_price - r.entry_price)
+        : r.amount * (r.entry_price - r.last_price);
+    }
     const [trades, equity] = await Promise.all([
       env.DB.prepare("SELECT * FROM mb_trades WHERE bot=? ORDER BY ts DESC LIMIT 60").bind(strat.name).all(),
       env.DB.prepare(`SELECT ts, balance FROM mb_equity WHERE bot=? ORDER BY ts DESC LIMIT ${onlyBot ? 20000 : 1500}`).bind(strat.name).all(),
@@ -1015,6 +1023,7 @@ export async function botStatus(env: BotEnv, onlyBot?: string) {
       name: strat.name,
       label: strat.label,
       balance: walMap.get(strat.name) ?? WALLET_START,
+      unrealized,
       pairs: states,
       trades: trades.results,
       equity: equity.results,

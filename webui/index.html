@@ -1592,7 +1592,7 @@ async function refreshCloudBot() {
     }
 
     // --- stats (toplam bakiye) ---
-    const bal = bots.reduce((s, b) => s + (b.balance || 0), 0);
+    const bal = bots.reduce((s, b) => s + (b.balance || 0) + (b.unrealized || 0), 0);
     const walletStart = bots.reduce((s, b) => s + (b.name && b.name.startsWith('vx') ? 200 : 1000), 0);
     portfolioValueNum = bal;
     const pv = document.getElementById('portfolioValue');
@@ -1697,7 +1697,7 @@ async function refreshCloudBot() {
     const mainBots = cloudBotsAll.filter(b => !isVar(b));
     if (boardEl && !selectedCloudBot && mainBots.length) {
       const ranked = [...mainBots]
-        .map(b => ({ b, pnl: (b.balance || 0) - 1000 }))
+        .map(b => ({ b, pnl: (b.balance || 0) + (b.unrealized || 0) - 1000 }))
         .sort((a, b2) => b2.pnl - a.pnl);
       const maxAbs = Math.max(...ranked.map(r => Math.abs(r.pnl)), 1);
       boardEl.innerHTML =
@@ -1724,7 +1724,7 @@ async function refreshCloudBot() {
     if (candEl) {
       const vars = cloudBotsAll.filter(isVar);
       if (vars.length) {
-        const cr = vars.map(b => ({ b, pnl: (b.balance || 0) - 200 }))
+        const cr = vars.map(b => ({ b, pnl: (b.balance || 0) + (b.unrealized || 0) - 200 }))
           .sort((a, b2) => b2.pnl - a.pnl).slice(0, 8);
         const cmax = Math.max(...cr.map(r => Math.abs(r.pnl)), 1);
         candEl.innerHTML =
