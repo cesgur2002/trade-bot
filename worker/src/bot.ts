@@ -214,10 +214,24 @@ async function ensureTables(db: D1Database) {
     bot TEXT, pair TEXT, side TEXT, price REAL, reason TEXT, ts INTEGER,
     resolved INTEGER NOT NULL DEFAULT 0, ret REAL
   )`).run();
+  // sermaye enjeksiyonlari: yeni bot eklendiginde bakiye+sermaye birlikte artsin,
+  // equity grafigi bot eklenmesinde sicramasin (sadece gercek K/Z hareket etsin)
+  await db.prepare(`CREATE TABLE IF NOT EXISTS mb_inject (
+    ts INTEGER PRIMARY KEY, amount REAL NOT NULL
+  )`).run();
   for (const s of [...STRATEGIES, ...SHORT_BASE.map(b => ({ name: b.name })), ...GRID_BOTS, ...VARIANTS]) {
-    await db.prepare("INSERT OR IGNORE INTO mb_wallet (bot, balance) VALUES (?, ?)")
-      .bind(s.name, s.name.startsWith("vx") ? VAR_WALLET : WALLET_START).run();
+    const start = s.name.startsWith("vx") ? VAR_WALLET : WALLET_START;
+    const ins = await db.prepare("INSERT OR IGNORE INTO mb_wallet (bot, balance) VALUES (?, ?)")
+      .bind(s.name, start).run();
+    if ((ins.meta?.changes ?? 0) > 0) {
+      await db.prepare("INSERT OR IGNORE INTO mb_inject (ts, amount) VALUES (?, ?)")
+        .bind(Date.now(), start).run();
+    }
   }
+  // tek seferlik: varyantlar eklenmeden once (mb_inject bosken) 16x$200 enjeksiyonu
+  await db.prepare(`INSERT INTO mb_inject (ts, amount)
+    SELECT (SELECT MIN(ts) FROM mb_equity WHERE bot LIKE 'vx%'), 3200
+    WHERE NOT EXISTS (SELECT 1 FROM mb_inject)`).run();
   // peak_price kolonu yoksa ekle (eski DB'ler icin)
   try { await db.prepare("ALTER TABLE mb_positions ADD COLUMN peak_price REAL NOT NULL DEFAULT 0").run(); } catch {}
   try { await db.prepare("ALTER TABLE mb_positions ADD COLUMN cooldown_until INTEGER NOT NULL DEFAULT 0").run(); } catch {}
@@ -990,8 +1004,9 @@ export async function botStatus(env: BotEnv) {
   ).all();
   const regime = await env.DB.prepare("SELECT value FROM settings WHERE key='regime'").first<{ value: string }>();
   const dd = await env.DB.prepare("SELECT value FROM settings WHERE key='dd_halt'").first<{ value: string }>();
+  const inj = await env.DB.prepare("SELECT ts, amount FROM mb_inject ORDER BY ts").all<{ ts: number; amount: number }>();
   return { bots, last_run: lastRun?.value || null, pair_pnl: pairPnl.results,
-    regime: regime?.value || null, dd_halt: dd?.value === "1" };
+    regime: regime?.value || null, dd_halt: dd?.value === "1", injections: inj.results };
 }
 
 // --- SAATLIK OTOMATIK DENETIM ---

@@ -612,7 +612,7 @@
         <div class="grid-main">
           <div class="panel">
             <div class="panel-head">
-              <h2>Equity Curve</h2>
+              <h2>PnL Curve</h2>
               <span class="meta">dry-run wallet</span>
               <div class="actions">
                 <div class="tabs">
@@ -1401,7 +1401,7 @@ function drawChart() {
     tt.classList.add('show');
     tt.style.left = nearest.x + 'px';
     tt.style.top = (nearest.y - 8) + 'px';
-    ttVal.textContent = '$' + nearest.v.toFixed(2);
+    ttVal.textContent = (nearest.v >= 0 ? '+$' : '-$') + Math.abs(nearest.v).toFixed(2);
   });
   wrap.addEventListener('mouseleave', () => tt.classList.remove('show'));
 })();
@@ -1546,7 +1546,20 @@ async function refreshCloudBot() {
       cloudEquityActive = true;
       const sorted = [...eqMap.entries()].sort((a, b2) => a[0] - b2[0]);
       equityTs = sorted.map(([t]) => +t);
-      equityData = sorted.map(([, v]) => v);
+      if (selectedCloudBot) {
+        // tek bot: kendi baslangic sermayesine gore K/Z
+        const bStart = selectedCloudBot.startsWith('vx') ? 200 : 1000;
+        equityData = sorted.map(([, v]) => v - bStart);
+      } else {
+        // K/Z gosterimi: bakiye - o tarihte yatirilan sermaye.
+        // Bot eklenince bakiye VE sermaye birlikte artar → grafik sicramaz.
+        const inj = (d.injections || []);
+        const totInj = inj.reduce((s, x) => s + x.amount, 0);
+        const totStart = bots.reduce((s, b) => s + (b.name && b.name.startsWith('vx') ? 200 : 1000), 0);
+        const baseCap = totStart - totInj;
+        const depAt = t => baseCap + inj.reduce((s, x) => s + (x.ts <= t ? x.amount : 0), 0);
+        equityData = sorted.map(([t, v]) => v - depAt(t));
+      }
       drawChart();
     }
 
