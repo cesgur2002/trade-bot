@@ -626,8 +626,12 @@
             <div class="chart-wrap">
               <canvas id="equityChart"></canvas>
               <div class="chart-tooltip" id="chartTooltip">
-                <div class="lbl">Value</div>
+                <div class="lbl">PnL</div>
                 <div class="val" id="ttVal">--</div>
+                <div class="lbl" style="margin-top:4px">Balance</div>
+                <div class="val" id="ttBal">--</div>
+                <div class="lbl" style="margin-top:4px">Time</div>
+                <div class="val" id="ttTime">--</div>
               </div>
             </div>
           </div>
@@ -1240,6 +1244,7 @@ setInterval(tickClock, 1000);
    EQUITY CHART (canvas)
    ============================================================ */
 let equityData = [];
+let equityAbs = [];   // ayni index'lerde mutlak bakiye (tooltip icin)
 let chartRange = 'all'; // 'all' | '7d' | '24h'
 let chartZoomDay = 0;   // gun detayina zoom (ms, yerel gun basi) — 0 = kapali
 let axisMap = null;     // son cizimde x→zaman eslemi (tiklama icin)
@@ -1283,12 +1288,13 @@ function drawChart() {
   ctx.clearRect(0, 0, W, H);
 
   // aralik filtresi: All / 7D / 24H
-  let fData = equityData, fTs = equityTs;
+  let fData = equityData, fTs = equityTs, fAbs = equityAbs;
   if (chartRange !== 'all' && equityTs.length > 1) {
     const cut = Date.now() - (chartRange === '7d' ? 7 : 1) * 24 * 3600 * 1000;
     let s = fTs.findIndex(t => t >= cut);
     if (s < 0) s = Math.max(0, fTs.length - 2);
     fData = equityData.slice(s); fTs = equityTs.slice(s);
+    if (fAbs.length === equityData.length) fAbs = fAbs.slice(s);
   }
   // gun zoom: secili gunun 24 saatini goster (saat etiketli)
   if (chartZoomDay && fTs.length > 1 && fTs.length === fData.length) {
@@ -1297,7 +1303,11 @@ function drawChart() {
     if (s < 0) s = fTs.length - 1;
     let e = fTs.findIndex(t => t >= d1);
     if (e < 0) e = fTs.length;
-    if (e - s >= 2) { fData = fData.slice(s, e); fTs = fTs.slice(s, e); }
+    if (e - s >= 2) {
+      const preLen = fData.length;
+      fData = fData.slice(s, e); fTs = fTs.slice(s, e);
+      if (fAbs.length === preLen) fAbs = fAbs.slice(s, e);
+    }
   }
 
   if (fData.length < 2) fData = new Array(60).fill(fData[0] ?? portfolioValueNum);
@@ -1338,10 +1348,11 @@ function drawChart() {
   const tOk = fTs.length === fData.length && fTs.length > 1;
   const t0 = tOk ? fTs[0] : 0, t1 = tOk ? fTs[fTs.length - 1] : 0, tSpan = t1 - t0;
   axisMap = tSpan > 0 ? { x0: pad.left, x1: pad.left + cw, t0, t1 } : null;
+  if (fAbs.length !== fData.length) fAbs = fData.slice();
   const pts = fData.map((v, i) => ({
     x: tSpan > 0 ? pad.left + ((fTs[i] - t0) / tSpan) * cw : pad.left + (i / (fData.length - 1)) * cw,
     y: pad.top + ch - ((v - min) / range) * ch,
-    v
+    v, a: fAbs[i], ts: tOk ? fTs[i] : null
   }));
   chartHit = pts;
 
@@ -1452,6 +1463,10 @@ document.querySelectorAll('.tabs [data-range]').forEach(btn => {
     tt.style.left = nearest.x + 'px';
     tt.style.top = (nearest.y - 8) + 'px';
     ttVal.textContent = (nearest.v >= 0 ? '+$' : '-$') + Math.abs(nearest.v).toFixed(2);
+    const ttBal = document.getElementById('ttBal');
+    if (ttBal) ttBal.textContent = nearest.a != null ? '$' + nearest.a.toFixed(2) : '—';
+    const ttTime = document.getElementById('ttTime');
+    if (ttTime && nearest.ts != null) ttTime.textContent = new Date(nearest.ts).toLocaleString('tr-TR');
   });
   // gun zoom: All/7D grafiginde bir gune tikla → o gunu saat saat goster
   wrap.addEventListener('click', (e) => {
@@ -1617,6 +1632,7 @@ async function refreshCloudBot() {
       cloudEquityActive = true;
       const sorted = [...eqMap.entries()].sort((a, b2) => a[0] - b2[0]);
       equityTs = sorted.map(([t]) => +t);
+      equityAbs = sorted.map(([, v]) => v); // mutlak bakiye (tooltip)
       if (selectedCloudBot) {
         // tek bot: kendi baslangic sermayesine gore K/Z
         const bStart = selectedCloudBot.startsWith('vx') ? 200 : 1000;
@@ -1860,6 +1876,7 @@ async function refreshEquity() {
       cum += r.abs_profit || 0;
       return (r.starting_balance || 1000) + cum;
     });
+    equityAbs = equityData.slice();
     drawChart();
   } catch (e) { /* offline */ }
 }
