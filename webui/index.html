@@ -804,10 +804,29 @@
 
       <!-- PLACEHOLDER VIEWS -->
       <section class="view" id="view-backtest">
-        <div class="module-page">
-          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
-          <h3>Backtesting</h3>
-          <p>Stratejini geçmiş veriyle simüle et. Timerange, timeframe ve pair listesini seçerek tam bir backtest raporu üret.</p>
+        <div class="panel" style="margin-bottom:12px">
+          <div class="panel-head"><h2>Backtest</h2><span class="meta">geçmiş veri simülasyonu</span></div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px 16px;padding:14px 16px">
+            <label class="set-field"><span>Strateji</span><select id="bt_strat"><option>Yükleniyor…</option></select></label>
+            <label class="set-field"><span>Timerange</span><input id="bt_timerange" type="text" value="20250101-" placeholder="20250101-20251231"></label>
+            <label class="set-field"><span>Timeframe</span>
+              <select id="bt_timeframe"><option>5m</option><option>15m</option><option>1h</option><option selected>4h</option><option>1d</option></select>
+            </label>
+            <label class="set-field"><span>Pair'ler</span><input id="bt_pairs" type="text" value="BTC/USDT,ETH/USDT,SOL/USDT" placeholder="BTC/USDT,ETH/USDT"></label>
+            <label class="set-field"><span>Stake</span><input id="bt_stake" type="text" value="unlimited"></label>
+            <label class="set-field"><span>Cüzdan (USDT)</span><input id="bt_wallet" type="number" value="1000" step="any" min="1"></label>
+          </div>
+          <div style="padding:0 16px 14px;display:flex;gap:10px;align-items:center">
+            <button class="btn primary" id="btRunBtn">▶ Backtest başlat</button>
+            <span id="btStatus" style="font-size:11.5px;color:var(--text-3);font-family:var(--mono)"></span>
+          </div>
+          <div id="btProgress" style="padding:0 16px 10px;display:none">
+            <div style="height:5px;background:#1e2533;border-radius:3px;overflow:hidden"><div id="btProgBar" style="height:100%;width:0%;background:#00d68f;transition:width .4s"></div></div>
+          </div>
+        </div>
+        <div class="panel" id="btResultPanel" style="display:none">
+          <div class="panel-head"><h2>Sonuç</h2><span class="meta" id="btResultMeta"></span></div>
+          <div id="btMetrics" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;padding:14px 16px"></div>
         </div>
       </section>
 
@@ -1305,6 +1324,85 @@ document.getElementById('admAddBtn')?.addEventListener('click', async () => {
     loadAdminUsers();
   } catch (e) { m.style.color = '#ff5c6c'; m.textContent = e.message; }
 });
+
+/* --- BACKTEST: gercek freqtrade API --- */
+async function loadBtStrats() {
+  const sel = document.getElementById('bt_strat');
+  if (!sel || sel.dataset.loaded) return;
+  try {
+    const d = await apiGet('/api/v1/strategies');
+    const list = Array.isArray(d) ? d : (d.strategies || []);
+    const names = list.map(s => typeof s === 'string' ? s : (s.name || '')).filter(Boolean);
+    sel.innerHTML = names.map(n => `<option>${n}</option>`).join('') || '<option></option>';
+    sel.dataset.loaded = '1';
+  } catch { sel.innerHTML = '<option>Yüklenemedi</option>'; }
+}
+let btTimer = null;
+async function btPoll() {
+  const stEl = document.getElementById('btStatus');
+  try {
+    const d = await apiGet('/api/v1/backtest');
+    const st = d.status || '';
+    if (st === 'running') {
+      const p = Math.round((d.progress || 0) * 100);
+      document.getElementById('btProgress').style.display = '';
+      document.getElementById('btProgBar').style.width = p + '%';
+      stEl.textContent = (d.step || 'çalışıyor') + ' — %' + p;
+      btTimer = setTimeout(btPoll, 3000);
+      return;
+    }
+    document.getElementById('btProgress').style.display = 'none';
+    if (st === 'ended' || d.backtest_result) { renderBtResult(d); stEl.textContent = 'Tamamlandı'; return; }
+    if (st === 'error') { stEl.textContent = 'Hata: ' + (d.status_msg || 'bilinmeyen'); return; }
+    stEl.textContent = st ? 'Durum: ' + st : '';
+  } catch (e) { stEl.textContent = 'Bağlantı hatası'; }
+}
+function renderBtResult(d) {
+  const panel = document.getElementById('btResultPanel');
+  panel.style.display = '';
+  const res = d.backtest_result || {};
+  const stratObj = res.strategy || res;
+  const results = stratObj.results || {};
+  const metrics = Object.values(results)[0] || results;
+  const num = (v, dec = 2) => v == null ? '—' : Number(v).toFixed(dec);
+  const items = [
+    ['Profit', (Number(metrics.profit_total || 0) >= 0 ? '+' : '') + num(metrics.profit_total) + ' USDT'],
+    ['Getiri %', num(metrics.profit_percent) + '%'],
+    ['Win rate', num(metrics.winrate, 1) + '%'],
+    ['İşlem', metrics.total_trades ?? metrics.trade_count ?? '—'],
+    ['Max DD', num(metrics.max_drawdown_account ?? metrics.max_drawdown) + '%'],
+    ['Sharpe', num(metrics.sharpe)],
+    ['Profit factor', num(metrics.profit_factor)],
+    ['Final bakiye', num(metrics.final_balance)],
+  ];
+  document.getElementById('btMetrics').innerHTML = items.map(([k, v]) =>
+    `<div style="background:#12161f;border:1px solid var(--border);border-radius:8px;padding:10px 12px"><div style="font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3)">${k}</div><div class="mono" style="font-size:15px;font-weight:600;margin-top:3px">${v}</div></div>`).join('');
+  document.getElementById('btResultMeta').textContent = (res.timerange || '') + ' · ' + (res.timeframe || '');
+}
+document.getElementById('btRunBtn')?.addEventListener('click', async () => {
+  const btn = document.getElementById('btRunBtn'), stEl = document.getElementById('btStatus');
+  btn.disabled = true; stEl.textContent = 'Başlatılıyor…';
+  try {
+    const pairs = document.getElementById('bt_pairs').value.split(',').map(s => s.trim()).filter(Boolean);
+    await apiFetch('/ft/api/v1/backtest', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        strategy: document.getElementById('bt_strat').value,
+        timerange: document.getElementById('bt_timerange').value || undefined,
+        timeframe: document.getElementById('bt_timeframe').value,
+        pairs,
+        stake_amount: document.getElementById('bt_stake').value || undefined,
+        dry_run_wallet: parseFloat(document.getElementById('bt_wallet').value) || 1000,
+        enable_protections: false,
+      }),
+    });
+    stEl.textContent = 'Çalışıyor…';
+    btPoll();
+  } catch (e) { stEl.textContent = 'Hata: ' + e.message; btn.disabled = false; return; }
+  setTimeout(() => btn.disabled = false, 5000);
+});
+document.querySelector('.nav-item[data-view="backtest"]')?.addEventListener('click', () => { loadBtStrats(); btPoll(); });
+loadBtStrats(); btPoll();
 
 /* ============================================================
    FILTERS / SEARCH
