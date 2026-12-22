@@ -629,7 +629,7 @@
                   <button class="tab active" data-range="all">All</button>
                   <button class="tab" data-range="7d">7D</button>
                   <button class="tab" data-range="24h">24H</button>
-                  <input type="text" id="chartDate" class="tab-date" placeholder="GG.AA.YYYY" maxlength="10" title="Tarih yaz → o gunun saatlik grafigi">
+                  <input type="text" id="chartDate" class="tab-date" placeholder="GG.AA.YY" maxlength="8" title="Tarih yaz → o gunun saatlik grafigi">
                 </div>
               </div>
             </div>
@@ -1487,6 +1487,16 @@ if (chartDateInput) {
   };
   chartDateInput.addEventListener('change', applyDate);
   chartDateInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyDate(); chartDateInput.blur(); } });
+  // maske: sadece rakam kabul et, GG.AA.YY formatina otomatik yerlestir
+  chartDateInput.addEventListener('input', () => {
+    const dg = chartDateInput.value.replace(/\D/g, '').slice(0, 6);
+    let out = dg.slice(0, 2);
+    if (dg.length > 2) out += '.' + dg.slice(2, 4);
+    if (dg.length > 4) out += '.' + dg.slice(4, 6);
+    chartDateInput.value = out;
+    chartDateInput.setSelectionRange(out.length, out.length);
+    chartDateInput.style.borderColor = '';
+  });
 }
 
 /* Chart hover tooltip */
@@ -1528,7 +1538,7 @@ if (chartDateInput) {
     if (cd) {
       if (chartZoomDay) {
         const dd = new Date(chartZoomDay);
-        cd.value = `${dd.getFullYear()}-${String(dd.getMonth() + 1).padStart(2, '0')}-${String(dd.getDate()).padStart(2, '0')}`;
+        cd.value = `${String(dd.getDate()).padStart(2, '0')}.${String(dd.getMonth() + 1).padStart(2, '0')}.${String(dd.getFullYear()).slice(2)}`;
       } else cd.value = '';
     }
     drawChart();
