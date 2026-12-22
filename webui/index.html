@@ -616,9 +616,9 @@
               <span class="meta">dry-run wallet</span>
               <div class="actions">
                 <div class="tabs">
-                  <button class="tab active">All</button>
-                  <button class="tab">7D</button>
-                  <button class="tab">24H</button>
+                  <button class="tab active" data-range="all">All</button>
+                  <button class="tab" data-range="7d">7D</button>
+                  <button class="tab" data-range="24h">24H</button>
                 </div>
               </div>
             </div>
@@ -1239,6 +1239,7 @@ setInterval(tickClock, 1000);
    EQUITY CHART (canvas)
    ============================================================ */
 let equityData = [];
+let chartRange = 'all'; // 'all' | '7d' | '24h'
 let equityTs = []; // her noktanin timestamp'i (x ekseni etiketleri icin)
 let cloudEquityActive = false; // cloud bot equity'si varsa freqtrade daily grafiği ezmesin
 let portfolioValueNum = 990;
@@ -1278,14 +1279,23 @@ function drawChart() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
 
-  if (equityData.length < 2) equityData = new Array(60).fill(equityData[0] ?? portfolioValueNum);
+  // aralik filtresi: All / 7D / 24H
+  let fData = equityData, fTs = equityTs;
+  if (chartRange !== 'all' && equityTs.length > 1) {
+    const cut = Date.now() - (chartRange === '7d' ? 7 : 1) * 24 * 3600 * 1000;
+    let s = fTs.findIndex(t => t >= cut);
+    if (s < 0) s = Math.max(0, fTs.length - 2);
+    fData = equityData.slice(s); fTs = equityTs.slice(s);
+  }
+
+  if (fData.length < 2) fData = new Array(60).fill(fData[0] ?? portfolioValueNum);
 
   const pad = { top: 16, right: 12, bottom: 24, left: 52 };
   const cw = W - pad.left - pad.right;
   const ch = H - pad.top - pad.bottom;
 
   // min/max: gorunen araligi $50 katlarina yuvarla (hisse uygulamasi gibi sabit tick'ler)
-  const rawMin = Math.min(...equityData), rawMax = Math.max(...equityData);
+  const rawMin = Math.min(...fData), rawMax = Math.max(...fData);
   const span = Math.max(rawMax - rawMin, 1);
   // tick adimi: $50 ideal, cok sikissa buyut (50/100/200/500/1000...)
   const STEPS = [50, 100, 200, 500, 1000, 2000, 5000, 10000];
@@ -1313,8 +1323,8 @@ function drawChart() {
   }
 
   // Points
-  const pts = equityData.map((v, i) => ({
-    x: pad.left + (i / (equityData.length - 1)) * cw,
+  const pts = fData.map((v, i) => ({
+    x: pad.left + (i / (fData.length - 1)) * cw,
     y: pad.top + ch - ((v - min) / range) * ch,
     v
   }));
@@ -1352,7 +1362,7 @@ function drawChart() {
 
   // Final point marker
   const last = pts[pts.length - 1];
-  const up = equityData[equityData.length - 1] >= equityData[0];
+  const up = fData[fData.length - 1] >= fData[0];
   ctx.fillStyle = up ? '#00d68f' : '#ff4d6d';
   ctx.beginPath();
   ctx.arc(last.x, last.y, 3.5, 0, Math.PI * 2);
@@ -1362,19 +1372,19 @@ function drawChart() {
   ctx.stroke();
 
   // X ekseni: zaman etiketleri (ilk/orta/son + aralar)
-  if (equityTs.length === equityData.length && equityTs.length > 1) {
+  if (fTs.length === fData.length && fTs.length > 1) {
     ctx.font = '9.5px JetBrains Mono, monospace';
     ctx.fillStyle = '#5e6878';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    const n = equityTs.length;
+    const n = fTs.length;
     const labelCount = Math.min(6, n);
-    const spanMs = equityTs[n - 1] - equityTs[0];
+    const spanMs = fTs[n - 1] - fTs[0];
     const withTime = spanMs < 36 * 3600 * 1000; // 1.5 gunden kisaysa saat de goster
     for (let k = 0; k < labelCount; k++) {
       const idx = Math.round(k * (n - 1) / (labelCount - 1));
       const p = pts[idx];
-      const d = new Date(equityTs[idx]);
+      const d = new Date(fTs[idx]);
       const txt = withTime
         ? d.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
         : d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' });
@@ -1382,6 +1392,15 @@ function drawChart() {
     }
   }
 }
+
+/* Grafik aralik secici: All / 7D / 24H */
+document.querySelectorAll('.tabs [data-range]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    chartRange = btn.dataset.range;
+    document.querySelectorAll('.tabs [data-range]').forEach(b => b.classList.toggle('active', b === btn));
+    drawChart();
+  });
+});
 
 /* Chart hover tooltip */
 (function setupChartHover() {
