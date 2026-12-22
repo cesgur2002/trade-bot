@@ -1013,6 +1013,26 @@
         </div>
       </section>
 
+      <section class="view" id="view-admin">
+        <div class="panel" style="margin-bottom:12px">
+          <div class="panel-head"><h2>Yeni kullanıcı</h2><span class="meta">hesap oluştur</span></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 130px auto;gap:10px 16px;padding:14px 16px;align-items:end">
+            <label class="set-field"><span>Kullanıcı adı</span><input id="adm_user" type="text" placeholder="kullanici_adi" autocomplete="off"></label>
+            <label class="set-field"><span>Şifre</span><input id="adm_pass" type="password" placeholder="en az 8 karakter" autocomplete="new-password"></label>
+            <label class="set-field"><span>Rol</span><select id="adm_role"><option value="user">user</option><option value="admin">admin</option></select></label>
+            <button class="btn primary" id="admAddBtn" style="height:34px">Ekle</button>
+          </div>
+          <div id="admAddMsg" style="padding:0 16px 12px;font-size:11px;font-family:var(--mono);min-height:14px"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Hesaplar</h2><span class="meta" id="admCount"></span></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Kullanıcı</th><th>Rol</th><th>Kayıt</th><th class="num">İşlem</th></tr></thead>
+            <tbody id="admUserRows"><tr><td colspan="4" class="empty">Yükleniyor…</td></tr></tbody>
+          </table></div>
+        </div>
+      </section>
+
     </div>
   </main>
 </div>
@@ -1211,10 +1231,10 @@ const viewMeta = {
   freqai:     { title:'FreqAI',     crumb:'adaptive ml' },
   strategies: { title:'Strategies', crumb:'library' },
   settings:   { title:'Settings',   crumb:'configuration' },
+  admin:      { title:'Admin',      crumb:'kullanıcı yönetimi' },
 };
 
 function switchView(name) {
-  if (name === 'admin') { location.href = '/admin'; return; }
   document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
   const view = document.getElementById('view-' + name);
   if (view) view.classList.add('active');
@@ -1223,6 +1243,7 @@ function switchView(name) {
   document.getElementById('viewCrumb').textContent = viewMeta[name].crumb;
   document.querySelector('.content').scrollTop = 0;
   if (name === 'dashboard') drawChart();
+  if (name === 'admin') loadAdminUsers();
 }
 
 document.querySelectorAll('.nav-item').forEach(n => {
@@ -1233,6 +1254,57 @@ document.querySelectorAll('.nav-item').forEach(n => {
 fetch('/api/auth/me').then(r => r.json()).then(j => {
   if (j.role === 'admin') { const el = document.getElementById('navAdmin'); if (el) el.style.display = ''; }
 }).catch(() => {});
+
+/* --- ADMIN: kullanici yonetimi --- */
+async function admApi(path, method, body) {
+  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'Hata');
+  return j;
+}
+async function loadAdminUsers() {
+  const tb = document.getElementById('admUserRows');
+  try {
+    const d = await admApi('/api/admin/users', 'GET');
+    document.getElementById('admCount').textContent = d.users.length + ' hesap';
+    tb.innerHTML = d.users.map(u => `<tr>
+      <td class="mono" style="font-size:12px">${u.username}${u.username === d.me ? ' <span style="color:var(--text-3);font-size:10px">(sen)</span>' : ''}</td>
+      <td><span class="pill" style="padding:2px 9px;border-radius:20px;font-size:10.5px;font-weight:600;${u.role === 'admin' ? 'background:rgba(232,163,61,.15);color:#e8a33d' : 'background:rgba(0,214,143,.12);color:#00d68f'}">${u.role}</span></td>
+      <td class="mono" style="font-size:11px;color:var(--text-3)">${u.created_at ? new Date(u.created_at * 1000).toLocaleDateString('tr-TR') : '—'}</td>
+      <td class="num"><div style="display:flex;gap:6px;justify-content:flex-end">
+        <button class="btn ghost" style="padding:4px 9px;font-size:11px" onclick="admSetRole('${u.username}','${u.role === 'admin' ? 'user' : 'admin'}')">${u.role === 'admin' ? 'user yap' : 'admin yap'}</button>
+        <button class="btn ghost" style="padding:4px 9px;font-size:11px" onclick="admResetPw('${u.username}')">Şifre</button>
+        <button class="btn ghost" style="padding:4px 9px;font-size:11px;color:#ff5c6c" onclick="admDelete('${u.username}')">Sil</button>
+      </div></td></tr>`).join('') || '<tr><td colspan="4" class="empty">Kullanıcı yok</td></tr>';
+  } catch (e) {
+    tb.innerHTML = `<tr><td colspan="4" class="empty" style="color:#ff5c6c">${e.message}</td></tr>`;
+  }
+}
+async function admSetRole(u, r) {
+  try { await admApi('/api/admin/role', 'POST', { username: u, role: r }); loadAdminUsers(); }
+  catch (e) { alert(e.message); }
+}
+async function admResetPw(u) {
+  const p = prompt(u + ' için yeni şifre (en az 8 karakter):');
+  if (!p) return;
+  try { await admApi('/api/admin/password', 'POST', { username: u, password: p }); alert('Şifre güncellendi.'); }
+  catch (e) { alert(e.message); }
+}
+async function admDelete(u) {
+  if (!confirm(u + ' silinsin mi?')) return;
+  try { await admApi('/api/admin/delete', 'POST', { username: u }); loadAdminUsers(); }
+  catch (e) { alert(e.message); }
+}
+document.getElementById('admAddBtn')?.addEventListener('click', async () => {
+  const m = document.getElementById('admAddMsg');
+  m.style.color = ''; m.textContent = '';
+  try {
+    await admApi('/api/admin/users', 'POST', { username: document.getElementById('adm_user').value.trim(), password: document.getElementById('adm_pass').value, role: document.getElementById('adm_role').value });
+    document.getElementById('adm_user').value = ''; document.getElementById('adm_pass').value = '';
+    m.style.color = '#00d68f'; m.textContent = 'Eklendi.';
+    loadAdminUsers();
+  } catch (e) { m.style.color = '#ff5c6c'; m.textContent = e.message; }
+});
 
 /* ============================================================
    FILTERS / SEARCH
